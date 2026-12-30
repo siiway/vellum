@@ -55,7 +55,7 @@ async function fetchSvg(source: string): Promise<string | null> {
     const svg = await res.text();
     if (svg.length > MAX_SVG_BYTES) return null;
     if (!svg.startsWith("<svg") && !svg.startsWith("<?xml")) return null;
-    const clean = sanitizeSvg(svg, { allowForeignObject: true });
+    const clean = sanitizeSvg(svg, { allowForeignObject: true, allowStyle: true });
     return clean || null;
   } catch {
     // Network/timeout/abort: degrade silently to client-side render.

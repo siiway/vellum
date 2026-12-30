@@ -66,6 +66,44 @@ export function isUnsafePropKey(key: string): boolean {
   return key === "__proto__" || key === "constructor" || key === "prototype";
 }
 
+// Safe HTML element names allowed for FluentUI's polymorphic `as` prop in
+// author-written markdown (blocks `<Link as="script">`, `<Card as="style">`,
+// `as="iframe"`, `as="meta"`, `as="object"`, `as="embed"`, `as="link"`, etc.).
+const SAFE_POLYMORPHIC_AS = new Set([
+  "a",
+  "article",
+  "aside",
+  "button",
+  "code",
+  "div",
+  "em",
+  "figcaption",
+  "figure",
+  "footer",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "header",
+  "img",
+  "label",
+  "li",
+  "nav",
+  "ol",
+  "p",
+  "pre",
+  "section",
+  "span",
+  "strong",
+  "ul",
+]);
+
+export function isSafeAsProp(value: unknown): boolean {
+  return typeof value === "string" && SAFE_POLYMORPHIC_AS.has(value.toLowerCase());
+}
+
 // Sanitizes the `?page=` return target used by the language picker so it can
 // never redirect off-origin (blocks `//evil.com`, `/\evil.com`, `/%09/evil.com`,
 // control characters, and `..` traversal). Returns a canonical same-origin

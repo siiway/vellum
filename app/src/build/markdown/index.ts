@@ -72,12 +72,12 @@ export interface SourceBlock {
   map: [number, number];
 }
 
-// MathJax TeX packages minus `html` (`\href`, `\style`, `\class`, `\cssId`),
-// which otherwise lets `$$\href{javascript:alert(1)}{click}$$` emit a live
-// `javascript:` anchor into the rendered SVG.
+// MathJax TeX packages minus `html` (`\href`, `\style`, `\class`, `\cssId`,
+// which emits live `javascript:` anchors) and `action` (`\toggle` / `\mathtip`,
+// which crashes MathJax's server-side liteAdaptor with `addEventListener is not
+// a function`).
 const SAFE_TEX_PACKAGES = [
   "base",
-  "action",
   "ams",
   "amscd",
   "bbox",

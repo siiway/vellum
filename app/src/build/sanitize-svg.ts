@@ -52,6 +52,9 @@ export interface SanitizeSvgOptions {
   // Mermaid embeds HTML labels inside `<foreignObject>` — keep it for Kroki
   // diagrams (while still sanitizing its subtree), drop it for simple icons.
   allowForeignObject?: boolean;
+  // Mermaid diagrams ship an inline `<style>` block; custom repo icon SVGs
+  // must not inject global CSS into the page.
+  allowStyle?: boolean;
 }
 
 // Sanitizes an SVG string. Returns `""` when the input does not contain a
@@ -83,10 +86,13 @@ function serializeNode(node: DomNode, opts: SanitizeSvgOptions): string {
   const attrs = serializeAttrs(lower, node.attribs ?? {});
 
   if (lower === "style") {
+    if (!opts.allowStyle) return "";
     const css = (node.children ?? [])
       .filter((c) => c.type === "text")
       .map((c) => c.data ?? "")
       .join("")
+      // Strip CSS @import rules so external SVGs cannot load remote stylesheets.
+      .replace(/@import\b[^;]*(?:;|$)/gi, "")
       // Escape every `<` as a CSS escape (`\3c `) so entity/CDATA-decoded
       // markup (`&lt;script&gt;`, `&lt;img&gt;`, `</style>`) can never be
       // parsed as tags inside SVG foreign-content DATA state, while preserving

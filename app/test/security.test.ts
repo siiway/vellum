@@ -141,10 +141,10 @@ describe("MathJax isolation and safety", () => {
     assert.ok(!JSON.stringify(otherPage.ast).includes("POISONED"));
   });
 
-  it("blocks MathJax \\href{javascript:...} and \\require{html}", async () => {
+  it("blocks MathJax \\href{javascript:...}, \\require{html}, and action crash macros", async () => {
     const out = await renderMarkdown({
       source:
-        "$$\\href{javascript:alert(1)}{click}$$\n\n$$\\require{html}\\href{javascript:alert(1)}{click}$$",
+        "$$\\href{javascript:alert(1)}{click}$$\n\n$$\\require{html}\\href{javascript:alert(1)}{click}$$\n\n$\\toggle{a}{b}\\endtoggle$ and $\\mathtip{a}{b}$",
       linkContext: baseCtx,
     });
     const json = JSON.stringify(out.ast);
@@ -154,11 +154,14 @@ describe("MathJax isolation and safety", () => {
 });
 
 describe("Markdown, Outline, and SSR XSS hardening", () => {
-  it("strips <script> and raw event-handler HTML from heading outlines", async () => {
+  it("strips <script>/<style> and raw event-handler HTML from heading outlines while preserving emoji", async () => {
     const md = [
       "## Hi <script>alert(1)</script>",
       "## Banner <img src=x onerror=alert(1)>",
       "## Safe `code` *em* <sub>2</sub>",
+      "## :rocket: Launch :tada:",
+      "## :rocket: {#rocket-only}",
+      "## Title <style>body{color:red}</style> end",
     ].join("\n\n");
     const out = await renderMarkdown({ source: md, linkContext: baseCtx });
     assert.equal(out.flatOutline[0]?.text, "Hi");
@@ -166,13 +169,20 @@ describe("Markdown, Outline, and SSR XSS hardening", () => {
     assert.equal(out.flatOutline[1]?.text, "Banner");
     assert.equal(out.flatOutline[1]?.html, "Banner");
     assert.equal(out.flatOutline[2]?.html, "Safe <code>code</code> <em>em</em> <sub>2</sub>");
+    assert.equal(out.flatOutline[3]?.text, "🚀 Launch 🎉");
+    assert.equal(out.flatOutline[3]?.html, "🚀 Launch 🎉");
+    assert.equal(out.flatOutline[4]?.text, "🚀");
+    assert.equal(out.flatOutline[4]?.slug, "rocket-only");
+    assert.equal(out.flatOutline[4]?.html, "🚀");
+    assert.equal(out.flatOutline[5]?.text, "Title  end");
+    assert.equal(out.flatOutline[5]?.slug, "title-end");
   });
 
-  it("blocks nested dropScripts bypass, unsafe OPS video/image, and inline/block HTML XSS", async () => {
+  it("blocks nested dropScripts, polymorphic as, dangerouslySetInnerHTML, <link>, unsafe OPS media, and inline/block HTML XSS", async () => {
     const md = [
       "<div><scr<script></script>ipt>alert(1)</script></div>",
       "",
-      'Hello <img src=x onerror="alert(1)"> and <svg onload="alert(1)"> and <a href="javascript:alert(1)">bad</a> and <input type="checkbox" autofocus onfocus="alert(1)"> and <mjx-container tabindex="0" autofocus onfocus="alert(1)"> there.',
+      'Hello <img src=x onerror="alert(1)"> and <svg onload="alert(1)"> and <a href="javascript:alert(1)">bad</a> and <input type="checkbox" autofocus onfocus="alert(1)"> and <mjx-container tabindex="0" autofocus onfocus="alert(1)"> and <Link as="script">alert(1)</Link> and <Link as="script" src="https://evil.example/x.js" /> and <div dangerouslySetInnerHTML="boom">safe</div> and <link rel="stylesheet" href="https://evil-css.example/a.css"> there.',
       "",
       '<Button as="a" href="javascript:alert(1)">bad</Button>',
       "",
@@ -184,7 +194,7 @@ describe("Markdown, Outline, and SSR XSS hardening", () => {
       "",
       ':::image source="javascript:alert(1)" alt-text="bad":::',
       "",
-      '<div><a href="javascript:alert(1)">block</a><iframe src="javascript:alert(1)"></iframe><svg/onload="alert(1)"><style>&lt;script&gt;alert(1)&lt;/script&gt;</style><set attributeName="href" to="javascript:alert(1)" /><use href="https://evil.com/x.svg#id" /></svg><meta http-equiv="refresh" content="0;url=javascript:alert(1)"><base href="https://evil.com/"><object data="https://evil.com/x.svg"></object><embed src="https://evil.com/x.svg"></div>',
+      '<div><Card as="script">alert(1)</Card><Link as="style">body{display:none}</Link><span dangerouslySetInnerHTML="boom">ok</span><link rel="stylesheet" href="https://evil-css.example/b.css"><a href="javascript:alert(1)">block</a><iframe src="javascript:alert(1)"></iframe><svg/onload="alert(1)"><style>&lt;script&gt;alert(1)&lt;/script&gt;</style><set attributeName="href" to="javascript:alert(1)" /><use href="https://evil.com/x.svg#id" /></svg><meta http-equiv="refresh" content="0;url=javascript:alert(1)"><base href="https://evil.com/"><object data="https://evil.com/x.svg"></object><embed src="https://evil.com/x.svg"></div>',
     ].join("\n");
 
     const rendered = await renderMarkdown({ source: md, linkContext: baseCtx });
@@ -232,25 +242,29 @@ describe("Markdown, Outline, and SSR XSS hardening", () => {
       { url: "/_vellum/hydrate/en-US/demo/sec.json", build: "test" },
       { assets: dummyAssets, origin: "https://docs.example.com" },
     );
-    assert.ok(!html.includes("javascript:alert(1)"));
-    assert.ok(!html.includes("onerror="));
-    assert.ok(!html.includes("onload="));
-    assert.ok(!html.includes("onfocus="));
-    assert.ok(!html.includes("<script>alert(1)"));
-    assert.ok(!html.includes("<set"));
-    assert.ok(!html.includes("evil.com"));
-    assert.ok(!html.includes("<meta http-equiv"));
-    assert.ok(!html.includes("<base "));
-    assert.ok(!html.includes("<object "));
-    assert.ok(!html.includes("<embed "));
+    const body = html.slice(html.indexOf("<article"));
+    assert.ok(!body.includes("javascript:alert(1)"));
+    assert.ok(!body.includes("onerror="));
+    assert.ok(!body.includes("onload="));
+    assert.ok(!body.includes("onfocus="));
+    assert.ok(!body.includes("<script"));
+    assert.ok(!body.includes("<style"));
+    assert.ok(!body.includes("<link"));
+    assert.ok(!body.includes("evil-css.example"));
+    assert.ok(!body.includes("<set"));
+    assert.ok(!body.includes("evil.com"));
+    assert.ok(!body.includes("<meta"));
+    assert.ok(!body.includes("<base"));
+    assert.ok(!body.includes("<object"));
+    assert.ok(!body.includes("<embed"));
   });
 });
 
 describe("SVG sanitizer", () => {
-  it("strips active elements, event handlers, external <use>, style mXSS, and unsafe links from SVGs", () => {
+  it("strips active elements, event handlers, external <use>, style mXSS, @import, and unsafe links from SVGs", () => {
     const evil = [
       '<svg viewBox="0 0 24 24" onload="alert(1)">',
-      "<style>#a > .b { fill: red; } &lt;script&gt;alert(1)&lt;/script&gt; &lt;img src=x onerror=alert(1)&gt;</style>",
+      '<style>@import url("https://evil.example/a.css"); #a > .b { fill: red; } &lt;script&gt;alert(1)&lt;/script&gt; &lt;img src=x onerror=alert(1)&gt;</style>',
       "<style><![CDATA[<img src=x onerror=alert(2)>]]></style>",
       "<script>alert(1)</script>",
       '<set attributeName="href" to="javascript:alert(1)" />',
@@ -261,9 +275,11 @@ describe("SVG sanitizer", () => {
       "</svg>",
     ].join("");
 
-    const mermaidOut = sanitizeSvg(evil, { allowForeignObject: true });
+    const mermaidOut = sanitizeSvg(evil, { allowForeignObject: true, allowStyle: true });
     assert.ok(mermaidOut.includes("<svg"));
     assert.ok(mermaidOut.includes("#a > .b"));
+    assert.ok(!mermaidOut.includes("@import"));
+    assert.ok(!mermaidOut.includes("evil.example"));
     assert.ok(mermaidOut.includes('href="#local-marker"'));
     assert.ok(mermaidOut.includes("<foreignObject>"));
     assert.ok(!mermaidOut.includes("<script"));
@@ -278,6 +294,7 @@ describe("SVG sanitizer", () => {
 
     const iconOut = sanitizeSvg(evil, { allowForeignObject: false });
     assert.ok(!iconOut.includes("<foreignObject"));
+    assert.ok(!iconOut.includes("<style"));
     assert.equal(sanitizeSvg('<img src=x onerror="alert(1)">', { allowForeignObject: false }), "");
   });
 });
@@ -412,6 +429,15 @@ describe("Build loader security", () => {
       checkManifest(JSON.stringify({ dependencies: { a: "npm:foo@/etc/passwd" } }), "package.json"),
     );
     assert.throws(() =>
+      checkManifest(JSON.stringify({ dependencies: { a: "." } }), "package.json"),
+    );
+    assert.throws(() =>
+      checkManifest(JSON.stringify({ dependencies: { a: ".." } }), "package.json"),
+    );
+    assert.throws(() =>
+      checkManifest(JSON.stringify({ dependencies: { a: "npm:x@.." } }), "package.json"),
+    );
+    assert.throws(() =>
       checkManifest(
         JSON.stringify({ patchedDependencies: { "foo@1.0.0": "patches/foo.patch" } }),
         "package.json",
@@ -424,6 +450,8 @@ describe("Build loader security", () => {
       checkLockfile('{"packages":{"a":["a@file\\u003a/etc/passwd","",{},""]}}', "bun.lock"),
     );
     assert.throws(() => checkLockfile('{"packages":{"a":["a@../local","",{},""]}}', "bun.lock"));
+    assert.throws(() => checkLockfile('{"packages":{"a":["a@..","",{},""]}}', "bun.lock"));
+    assert.throws(() => checkLockfile('{"packages":{"a":["a@.","",{},""]}}', "bun.lock"));
     assert.throws(() => checkLockfile('{"packages":{"a":["a@/etc/passwd","",{},""]}}', "bun.lock"));
     assert.throws(() =>
       checkLockfile('{"packages":{"a":["a@1.0.0","file:///etc/passwd",{},""]}}', "bun.lock"),
@@ -435,6 +463,15 @@ describe("Build loader security", () => {
     assert.throws(() =>
       checkLockfile('{"patchedDependencie\\u0073":{"a@1.0.0":"x.patch"}}', "bun.lock"),
     );
+    // CR / U+2028 / U+2029 line-comment terminators must not hide entries from checkLockfile.
+    for (const sep of ["\r", "\u2028", "\u2029"]) {
+      assert.throws(() =>
+        checkLockfile(
+          `{\n  "lockfileVersion": 1,\n  // c${sep}  "patchedDependencies": { "a@1.0.0": "patches/a.patch" },\n  "packages": {}\n}`,
+          "bun.lock",
+        ),
+      );
+    }
 
     // Verify Vellum's own manifest & lockfile pass without false positives.
     const ownManifest = readFileSync(join(import.meta.dirname, "../package.json"), "utf8");

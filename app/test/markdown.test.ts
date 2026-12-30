@@ -220,6 +220,26 @@ describe("markdown pipeline", () => {
       fnOut.ast.blocks.map((b) => b.type),
       ["paragraph", "opsTabs", "footnotes"],
     );
+
+    // A lower-level tab group closes when a higher-level tab group begins.
+    const nestedLevelTabs = [
+      "### [Sub A](#tab/sa)",
+      "Sub A body.",
+      "",
+      "### [Sub B](#tab/sb)",
+      "Sub B body.",
+      "",
+      "## [Main 1](#tab/m1)",
+      "Main 1 body.",
+      "",
+      "## [Main 2](#tab/m2)",
+      "Main 2 body.",
+    ].join("\n");
+    const levelOut = await renderMarkdown({ source: nestedLevelTabs, linkContext: baseCtx });
+    assert.deepEqual(
+      levelOut.ast.blocks.map((b) => b.type),
+      ["opsTabs", "opsTabs"],
+    );
   });
 
   it("renders inline, display, and numbered (eqno) math to SVG HTML", async () => {

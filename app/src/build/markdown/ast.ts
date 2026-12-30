@@ -7,7 +7,13 @@
 import type MarkdownItDefault from "markdown-it";
 type Token = NonNullable<ReturnType<MarkdownItDefault["parse"]>[number]>;
 import { walkBlocks, type Block, type Inline, type MarkdownAst } from "../../shared/markdown";
-import { isSafeEmbedSrc, isSafeHref, isSafeImageSrc, isUnsafePropKey } from "../../shared/url";
+import {
+  isSafeAsProp,
+  isSafeEmbedSrc,
+  isSafeHref,
+  isSafeImageSrc,
+  isUnsafePropKey,
+} from "../../shared/url";
 import { highlightCode } from "./highlight";
 // The htmlparser2-based parser, as in src/web/htmlParser.ts.
 import htmlToDOM from "html-dom-parser/lib/server/html-to-dom";
@@ -1242,6 +1248,7 @@ const BLOCKED_INLINE_TAGS = new Set([
   "style",
   "meta",
   "base",
+  "link",
   "object",
   "embed",
   "applet",
@@ -1265,7 +1272,14 @@ function parseRawAttrs(tag: string, tagLower = ""): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [name, value] of Object.entries(el?.attribs ?? {})) {
     const lower = name.toLowerCase();
-    if (isUnsafePropKey(name) || lower.startsWith("on") || lower === "srcdoc") continue;
+    if (
+      isUnsafePropKey(name) ||
+      lower.startsWith("on") ||
+      lower === "srcdoc" ||
+      lower === "dangerouslysetinnerhtml"
+    ) {
+      continue;
+    }
     if (lower === "href" || lower === "xlink:href") {
       if (tagLower === "use") {
         if (!SAFE_FRAGMENT_RE.test(value.trim())) continue;
@@ -1330,10 +1344,13 @@ function parseHtmlAttrs(src: string): Record<string, unknown> {
       continue;
     }
     if (raw !== undefined) {
+      if (lower === "as" && !isSafeAsProp(raw)) continue;
       if ((lower === "href" || lower === "action" || lower === "formaction") && !isSafeHref(raw)) {
         continue;
       }
       if (lower === "src" && !isSafeImageSrc(raw)) continue;
+    } else if (lower === "as") {
+      continue;
     }
     if (raw === undefined) out[outKey] = true;
     else if (raw === "true") out[outKey] = true;

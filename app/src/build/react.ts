@@ -633,7 +633,7 @@ async function installPackages(repo: RepoConfig): Promise<Packages | null> {
 // Packages come from a registry or a URL. A local path (`file:`, `link:`,
 // a workspace, or a local patch) would install files of the machine.
 const LOCAL_SPEC_RE =
-  /(^|[+@])(?:(?:file|link|workspace|portal):|\.{0,2}[/\\]|~[/\\]|[a-z]:[/\\])/i;
+  /(^|[+@])(?:\.{1,2}$|(?:file|link|workspace|portal):|\.{0,2}[/\\]|~[/\\]|[a-z]:[/\\])/i;
 
 export function checkManifest(text: string, path: string): void {
   let manifest: Record<string, unknown>;
@@ -671,9 +671,13 @@ export function checkManifest(text: string, path: string): void {
   }
 }
 
-// Parse JSONC (`bun.lock` uses trailing commas and optional comments) via
-// standard `JSON.parse` so all `\uXXXX` escapes are decoded before inspection.
+// Parse JSONC (`bun.lock` uses trailing commas and optional comments). Uses
+// Bun's own `Bun.JSONC.parse` when running under Bun so lockfile checks match
+// `bun install`'s exact lexer (including CR / U+2028 / U+2029 line-comment
+// terminators), with a matching fallback for Node.
 function parseJsonc(text: string): unknown {
+  const bunJsonc = (globalThis as { Bun?: { JSONC?: { parse(s: string): unknown } } }).Bun?.JSONC;
+  if (bunJsonc) return bunJsonc.parse(text);
   let stripped = "";
   let inString = false;
   let escaped = false;
@@ -691,8 +695,16 @@ function parseJsonc(text: string): unknown {
       inString = true;
       stripped += ch;
     } else if (ch === "/" && next === "/") {
-      while (i < text.length && text[i] !== "\n") i++;
-      stripped += "\n";
+      while (
+        i < text.length &&
+        text[i] !== "\n" &&
+        text[i] !== "\r" &&
+        text[i] !== "\u2028" &&
+        text[i] !== "\u2029"
+      ) {
+        i++;
+      }
+      if (i < text.length) stripped += "\n";
     } else if (ch === "/" && next === "*") {
       i += 2;
       while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i++;

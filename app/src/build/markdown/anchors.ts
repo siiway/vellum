@@ -65,7 +65,7 @@ function assignHeadingAnchors(
     // stripped by markdown-it-attrs never leaks and raw `<script>` / event
     // handler HTML inside headings cannot bypass `dropScripts` via Outline.
     const rendered = renderHeadingOutline(children);
-    const text = rendered.text || (rendered.sawScript ? "" : inline.content);
+    const text = children.length > 0 ? rendered.text : inline.content;
     const html = rendered.html;
 
     // Respect an explicit `{#custom-id}` set earlier by markdown-it-attrs.
@@ -108,22 +108,18 @@ const SAFE_OUTLINE_HTML_TAG = /^<\/?(?:sub|sup|kbd|mark|abbr)\s*>$/i;
 function renderHeadingOutline(children: InlineToken[]): {
   text: string;
   html: string;
-  sawScript: boolean;
 } {
   let text = "";
   let html = "";
-  let sawScript = false;
   for (let k = 0; k < children.length; k++) {
     const c = children[k]!;
     if (c.type === "html_inline") {
-      if (/^<script(?=[\s/>])/i.test(c.content)) {
-        sawScript = true;
+      if (/^<(?:script|style)(?=[\s/>])/i.test(c.content)) {
+        const tag = /^<style/i.test(c.content) ? "style" : "script";
+        const closeRe = new RegExp(`^</${tag}(?:[\\s/>][^>]*)?>$`, "i");
         while (
           k + 1 < children.length &&
-          !(
-            children[k + 1]!.type === "html_inline" &&
-            /^<\/script(?:[\s/>][^>]*)?>$/i.test(children[k + 1]!.content)
-          )
+          !(children[k + 1]!.type === "html_inline" && closeRe.test(children[k + 1]!.content))
         ) {
           k++;
         }
@@ -137,6 +133,7 @@ function renderHeadingOutline(children: InlineToken[]): {
     }
     switch (c.type) {
       case "text":
+      case "emoji":
         text += c.content;
         html += escapeHtml(c.content);
         break;
@@ -144,6 +141,13 @@ function renderHeadingOutline(children: InlineToken[]): {
         text += c.content;
         html += `<code>${escapeHtml(c.content)}</code>`;
         break;
+      case "ops_xref": {
+        const m = (c.meta ?? {}) as { target?: string; display?: string };
+        const label = m.display ?? m.target ?? "";
+        text += label;
+        html += `<code>${escapeHtml(label)}</code>`;
+        break;
+      }
       case "softbreak":
       case "hardbreak":
         text += " ";
@@ -177,7 +181,7 @@ function renderHeadingOutline(children: InlineToken[]): {
         break;
     }
   }
-  return { text: text.trim(), html: html.trim(), sawScript };
+  return { text: text.trim(), html: html.trim() };
 }
 
 function escapeHtml(s: string): string {

@@ -66,7 +66,13 @@ import {
 } from "../../shared/markdown";
 import { CODE_KEY_ATTR, MARKDOWN_ROOT, STATIC_RUN } from "../prerendered";
 import { format } from "../../shared/i18n";
-import { isSafeEmbedSrc, isSafeHref, isSafeImageSrc, isUnsafePropKey } from "../../shared/url";
+import {
+  isSafeAsProp,
+  isSafeEmbedSrc,
+  isSafeHref,
+  isSafeImageSrc,
+  isUnsafePropKey,
+} from "../../shared/url";
 import { MermaidBlock } from "./MermaidBlock";
 import { RepoComponent } from "./RepoComponent";
 import { rewriteVueTags } from "./VueIslands";
@@ -667,6 +673,7 @@ const BLOCKED_HTML_TAGS = new Set([
   "style",
   "meta",
   "base",
+  "link",
   "object",
   "embed",
   "applet",
@@ -684,7 +691,12 @@ const SAFE_FRAGMENT_RE = /^#[^\s]*$/;
 function sanitizeDomAttribs(tagLower: string, attribs: Record<string, string>): void {
   for (const [key, value] of Object.entries(attribs)) {
     const lower = key.toLowerCase();
-    if (isUnsafePropKey(key) || lower.startsWith("on") || lower === "srcdoc") {
+    if (
+      isUnsafePropKey(key) ||
+      lower.startsWith("on") ||
+      lower === "srcdoc" ||
+      lower === "dangerouslysetinnerhtml"
+    ) {
       delete attribs[key];
       continue;
     }
@@ -767,6 +779,7 @@ function mapAttribsToProps(attribs: Record<string, string>): Record<string, unkn
     ) {
       continue;
     }
+    if (lower === "as" && !isSafeAsProp(raw)) continue;
     if ((lower === "href" || lower === "action" || lower === "formaction") && !isSafeHref(raw)) {
       continue;
     }
@@ -1051,7 +1064,11 @@ function InlineComponent({
   }
   if (isRegisteredReactComponent(node.name)) {
     const Comp = REACT_COMPONENTS[node.name]!;
-    const element = createElement(Comp, node.props, kids.length ? kids : undefined);
+    const safeProps =
+      Object.hasOwn(node.props, "as") && !isSafeAsProp(node.props.as)
+        ? Object.fromEntries(Object.entries(node.props).filter(([k]) => k.toLowerCase() !== "as"))
+        : node.props;
+    const element = createElement(Comp, safeProps, kids.length ? kids : undefined);
     // A lazy primitive (Spinner, Tag, Switch … see reactComponents.ts) that
     // isn't loaded yet, after a client-side navigation, suspends only
     // itself. Fallback is the children themselves so the text stays
