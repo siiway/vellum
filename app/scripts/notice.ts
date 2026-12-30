@@ -64,7 +64,9 @@ interface Variant {
   packages: Listed[];
 }
 
-const LICENSE_FILE = /^(licen[cs]e|copying|notice)([-._].*)?$/i;
+// License/notice text files only — skip code files like cytoscape's
+// `license-update.mjs`.
+const LICENSE_FILE = /^(licen[cs]e|copying|notice)([-._][^.]*)?(\.(txt|md|markdown|rst))?$/i;
 
 // Where a license text begins, and which license it is. The first match in a
 // file wins, so a preamble naming the license counts as the start.

@@ -490,21 +490,32 @@ function score(
   return hits.sort((a, b) => b.score - a.score);
 }
 
-// Wraps every occurrence of any highlight term in `<mark>`. Used for the
-// title cell and the excerpt clustering logic.
+// Wraps every occurrence of any highlight term in `<mark>` BEFORE HTML
+// escaping, so searching for `amp`, `lt`, or `gt` never corrupts `&amp;` /
+// `&lt;` / `&gt;` entities, and queries containing `&`, `<`, or `>` still
+// match and highlight.
 //
-// Single-pass alternation regex (longest first) so an alias that contains
-// the primary term as a substring — e.g. `config` expanded to
-// `["config", "configuration"]` — doesn't re-mark text the longer variant
-// already wrapped, which would produce broken `<mark><mark>…</mark>…</mark>`.
-//
-// Inline markdown (backtick code spans) is rendered after highlighting so
-// `<mark>` already wraps any matched term inside the eventual `<code>`.
-function highlightText(text: string, terms: string[]): string {
-  const escaped = escapeHtml(text);
-  const re = buildHighlightRegex(terms);
-  const marked = re ? escaped.replace(re, "<mark>$1</mark>") : escaped;
-  return renderInlineMarkdown(marked);
+// Single-pass alternation regex (longest first) prevents overlapping
+// `<mark><mark>…</mark>…</mark>` when one alias contains another (e.g.
+// `config` + `configuration`). Inline markdown (backtick code spans) runs
+// afterwards so `<mark>` survives inside `<code>`.
+export function highlightText(text: string, terms: string[]): string {
+  return renderInlineMarkdown(highlightRaw(text, buildHighlightRegex(terms)));
+}
+
+function highlightRaw(text: string, re: RegExp | null): string {
+  if (!re) return escapeHtml(text);
+  re.lastIndex = 0;
+  let out = "";
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    const idx = m.index ?? 0;
+    if (idx > last) out += escapeHtml(text.slice(last, idx));
+    out += `<mark>${escapeHtml(m[0])}</mark>`;
+    last = idx + m[0].length;
+  }
+  if (last < text.length) out += escapeHtml(text.slice(last));
+  return out;
 }
 
 function buildHighlightRegex(terms: string[]): RegExp | null {
@@ -557,7 +568,7 @@ function makeExcerpts(
   const intro = (): ExcerptOut => {
     const slice = text.slice(0, opts.introLen);
     const suffix = text.length > opts.introLen ? "…" : "";
-    return { html: escapeHtml(slice) + suffix };
+    return { html: renderInlineMarkdown(escapeHtml(slice)) + suffix };
   };
 
   if (terms.length === 0) return [intro()];
@@ -602,9 +613,7 @@ function makeExcerpts(
     const start = Math.max(0, first - opts.padBefore);
     const end = Math.min(text.length, last + opts.padAfter);
     const snip = text.slice(start, end);
-    const escaped = escapeHtml(snip);
-    const marked = highlightRe ? escaped.replace(highlightRe, "<mark>$1</mark>") : escaped;
-    const html = renderInlineMarkdown(marked);
+    const html = renderInlineMarkdown(highlightRaw(snip, highlightRe));
     const prefix = start > 0 ? "…" : "";
     const suffix = end < text.length ? "…" : "";
     const section = findSection(sections, first);

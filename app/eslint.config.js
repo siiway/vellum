@@ -112,9 +112,9 @@ export default tseslint.config(
     },
   },
 
-  // Build and scripts: Node globals.
+  // Build, scripts, and tests: Node globals.
   {
-    files: ["src/build/**/*.{ts,tsx}", "scripts/**/*.{ts,js}"],
+    files: ["src/build/**/*.{ts,tsx}", "scripts/**/*.{ts,js}", "test/**/*.{ts,tsx}"],
     languageOptions: {
       globals: { ...globals.node },
     },

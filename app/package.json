@@ -14,14 +14,15 @@
     "update": "bun scripts/build-pages.ts --incremental",
     "deploy": "bun run build && wrangler deploy",
     "typecheck": "tsc --noEmit",
-    "check": "bun run typecheck && bun run lint && bun run format:check && bun run check:notice",
+    "test": "bun test",
+    "check": "bun run typecheck && bun run lint && bun run format:check && bun run test && bun run check:notice",
     "gen:schema": "bun scripts/gen-site-schema.ts",
     "notice": "bun run build:client && bun scripts/notice.ts",
     "check:notice": "bun run build:client && bun scripts/notice.ts --check",
     "format": "cd .. && prettier --write . --config app/.prettierrc.json --ignore-path .gitignore --ignore-path app/.prettierignore",
     "format:check": "cd .. && prettier --check . --config app/.prettierrc.json --ignore-path .gitignore --ignore-path app/.prettierignore",
-    "lint": "eslint \"src/**/*.{ts,tsx}\" \"scripts/**/*.ts\"",
-    "lint:fix": "eslint --fix \"src/**/*.{ts,tsx}\" \"scripts/**/*.ts\"",
+    "lint": "eslint \"src/**/*.{ts,tsx}\" \"scripts/**/*.ts\" \"test/**/*.ts\"",
+    "lint:fix": "eslint --fix \"src/**/*.{ts,tsx}\" \"scripts/**/*.ts\" \"test/**/*.ts\"",
     "clean": "rm -rf dist .sources .cache .wrangler/tmp"
   },
   "dependencies": {

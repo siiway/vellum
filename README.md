@@ -132,7 +132,8 @@ Run these in `app/`.
 | `bun run build:pages` | Pages only (`--no-fetch` reuses the cloned repos)        |
 | `bun run update`      | Re-render only the docs repos that changed               |
 | `bun run deploy`      | Full build + `wrangler deploy`                           |
-| `bun run check`       | Typecheck, lint, format check and NOTICE.md check        |
+| `bun run check`       | Typecheck, lint, format, test and NOTICE.md check        |
+| `bun run test`        | Run automated test suite (`bun test`)                    |
 | `bun run typecheck`   | `tsc --noEmit`                                           |
 | `bun run lint`        | ESLint over `src/` + `scripts/`                          |
 | `bun run format`      | Prettier over the whole repository                       |

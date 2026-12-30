@@ -65,8 +65,13 @@ async function start(): Promise<void> {
   // from before a deploy), the payload didn't load, the page lacks what the
   // payload leaves out, or a component it shows didn't load. Render the
   // page's full payload instead, which needs nothing from the page, and
-  // shows a component that doesn't load as failed.
-  const full = await fetchPayload(payloadPath(location.pathname));
+  // shows a component that doesn't load as failed. For a 404 page, fall back
+  // to its 404 payload rather than requesting a non-existent page JSON.
+  const isNotFound = new URL(link.href, location.href).pathname.startsWith("/_vellum/404/");
+  const full =
+    isNotFound && payload
+      ? payload
+      : await fetchPayload(isNotFound ? link.href : payloadPath(location.pathname));
   createRoot(container).render(app(full));
   void registerTools(full.config);
 }

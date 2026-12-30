@@ -5,15 +5,20 @@
 // loader.
 
 import type { RepoConfig, VueComponentRef } from "../shared/types";
-import { readSourceFile, docsRootPrefix } from "./sources";
+import { fetchFirstSourceFile, docsRootPrefix } from "./sources";
 import { memo } from "./memo";
 
-// Reads .vitepress/theme/index.ts and pulls out `app.component("Name", X)`
-// registrations, resolving the symbol back to its .vue import.
+// Reads .vitepress/theme/index.{mts,ts,mjs,js} and pulls out
+// `app.component("Name", X)` registrations, resolving the symbol back to its
+// .vue import.
 export function loadVueComponents(repo: RepoConfig): Promise<VueComponentRef[]> {
   return memo(`vue:${repo.slug}`, async () => {
     const themeDir = `${docsRootPrefix(repo.docsRoot)}.vitepress/theme/`;
-    const text = await readSourceFile(repo, `${themeDir}index.ts`);
+    const found = await fetchFirstSourceFile(
+      repo,
+      [".mts", ".ts", ".mjs", ".js"].map((ext) => `${themeDir}index${ext}`),
+    );
+    const text = found?.text;
     if (!text) return [];
 
     // Map of imported symbol -> .vue file path relative to theme/index.ts.

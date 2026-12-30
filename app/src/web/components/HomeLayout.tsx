@@ -381,7 +381,7 @@ export function HomeLayout() {
 
       {hasBody && (
         <section className={styles.body}>
-          <MarkdownAst ast={data.page.ast} />
+          <MarkdownAst key={data.route.canonicalUrl} ast={data.page.ast} />
         </section>
       )}
 

@@ -400,7 +400,7 @@ export function MSLearnHome() {
       {hasItems(front.resources) && <ResourceSection section={front.resources} styles={styles} />}
       {hasBody && (
         <section className={styles.body}>
-          <MarkdownAst ast={data.page.ast} />
+          <MarkdownAst key={data.route.canonicalUrl} ast={data.page.ast} />
         </section>
       )}
       {data.config.site.footer && (

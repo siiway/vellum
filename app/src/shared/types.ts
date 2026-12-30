@@ -1,7 +1,5 @@
 // Shared types used by both the build (SSR) and the browser (hydration).
 
-import { countries, continents } from "countries-list";
-
 export interface LocaleConfig {
   code: string;
   label: string;
@@ -34,33 +32,6 @@ export function canonicalLocaleCode(code: string): string {
 export function displayLocaleCode(locale: LocaleConfig): string {
   if (locale.prefix && locale.prefix.includes("-")) return locale.prefix;
   return canonicalLocaleCode(locale.code);
-}
-
-// Map a locale to a continent code (one of "AS", "EU", "AF", "NA", "SA",
-// "OC", "AN") using its CLDR-likely region. Returns null when neither the
-// runtime nor the country data can produce a region. Continent data comes
-// from the `countries-list` npm package — externally maintained, not
-// hardcoded in this codebase.
-type ContinentCode = "AF" | "AN" | "AS" | "EU" | "NA" | "OC" | "SA";
-
-export function localeContinent(code: string): ContinentCode | null {
-  let region: string | undefined;
-  try {
-    region = new Intl.Locale(code).maximize().region ?? undefined;
-  } catch {
-    return null;
-  }
-  if (!region) return null;
-  const country = (countries as Record<string, { continent?: string }>)[region];
-  return (country?.continent as ContinentCode | undefined) ?? null;
-}
-
-// Continent display name in English ("Asia", "Europe", …). Sourced from
-// `countries-list`'s exported map; we keep the package as the source of
-// truth rather than maintaining our own list.
-export function continentName(code: ContinentCode | "OTHER"): string {
-  if (code === "OTHER") return "Other";
-  return (continents as Record<string, string>)[code] ?? code;
 }
 
 // Where this locale's source markdown lives, relative to the repo's docsRoot.

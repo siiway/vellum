@@ -27,7 +27,8 @@ import {
 import { Search24Regular } from "@fluentui/react-icons";
 import { makeStyles } from "../css";
 import { useVellum } from "../context";
-import { displayLocaleCode, localeContinent, type LocaleConfig } from "../../shared/types";
+import { displayLocaleCode, type LocaleConfig } from "../../shared/types";
+import { localeContinent } from "../../shared/continents";
 import type { MessageKey } from "../../shared/i18n";
 
 const useStyles = makeStyles({

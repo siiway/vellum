@@ -78,8 +78,8 @@ export interface SourceBlock {
 function preRenderMath(tokens: Array<Token>, md: MarkdownIt): void {
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i]!;
-    if (tok.type === "math_block") {
-      const rule = md.renderer.rules.math_block;
+    if (tok.type === "math_block" || tok.type === "math_block_eqno") {
+      const rule = md.renderer.rules[tok.type];
       if (rule) {
         const html = rule(tokens, i, md.options, {}, md.renderer);
         tok.type = "html_block";
@@ -105,7 +105,10 @@ function preRenderMath(tokens: Array<Token>, md: MarkdownIt): void {
 
 type Token = ReturnType<MarkdownIt["parse"]>[number];
 
-function buildMd(outlineSink: { outline: OutlineNode[] }): MarkdownIt {
+let cachedMd: MarkdownIt | null = null;
+
+function getMd(): MarkdownIt {
+  if (cachedMd) return cachedMd;
   const md = new MarkdownIt({
     html: true,
     linkify: true,
@@ -113,9 +116,14 @@ function buildMd(outlineSink: { outline: OutlineNode[] }): MarkdownIt {
     breaks: false,
   });
 
-  md.use(attrs as MdPluginWithOptions, { allowedAttributes: ["id", "class", /^data-.*/] });
+  // `@types/markdown-it@14.2.0` ships slightly divergent ESM vs CJS types
+  // (`markdown-it-attrs` and `@types/markdown-it-footnote` pull the CJS copy);
+  // cast through `unknown` so strict typecheck stays happy.
+  md.use(attrs as unknown as MdPluginWithOptions, {
+    allowedAttributes: ["id", "class", /^data-.*/],
+  });
   md.use(emoji as MdPlugin);
-  md.use(footnote as MdPlugin);
+  md.use(footnote as unknown as MdPlugin);
   md.use(taskLists as MdPluginWithOptions, { enabled: true, label: false, lineNumber: false });
   // MathJax: renders $inline$ and $$display$$ to inline SVG at parse time so
   // the client doesn't need a math library. Output is HTML, which the AST
@@ -134,8 +142,9 @@ function buildMd(outlineSink: { outline: OutlineNode[] }): MarkdownIt {
   applyOpsTabs(md);
   applyOpsIncludes(md);
   applyOpsXref(md);
-  applyAnchorsAndOutline(md, outlineSink);
+  applyAnchorsAndOutline(md);
 
+  cachedMd = md;
   return md;
 }
 
@@ -248,7 +257,10 @@ export function normalizeInternal(href: string, c: LinkContext): string {
 // Inline-only MD instance for frontmatter fields like hero.text, hero.tagline, and
 // feature.details. We don't want block parsing (headings, lists) inside a card title,
 // just basic inline formatting — code spans, emphasis, links, emoji.
-function buildInlineMd(): MarkdownIt {
+let cachedInlineMd: MarkdownIt | null = null;
+
+function getInlineMd(): MarkdownIt {
+  if (cachedInlineMd) return cachedInlineMd;
   const md = new MarkdownIt({
     html: false,
     linkify: true,
@@ -256,6 +268,7 @@ function buildInlineMd(): MarkdownIt {
     breaks: false,
   });
   md.use(emoji as MdPlugin);
+  cachedInlineMd = md;
   return md;
 }
 
@@ -284,7 +297,7 @@ function escapeAttr(s: string): string {
 // `ms-learn` layout (hero + getStarted/products/roles/resources sections).
 // Fields not present are left alone; non-string values are ignored.
 function processHomeFrontmatter(front: Record<string, unknown>, linkContext: LinkContext): void {
-  const md = buildInlineMd();
+  const md = getInlineMd();
   const inline = (v: unknown) => renderInline(md, v, linkContext);
   const applyKeys = (obj: Record<string, unknown> | undefined, keys: readonly string[]) => {
     if (!obj || typeof obj !== "object") return;
@@ -337,11 +350,21 @@ export async function renderMarkdown(input: RenderInput): Promise<RenderOutput> 
   const front = parsed.data as Record<string, unknown>;
   const body = parsed.content;
 
+  // Read plain hero strings BEFORE processHomeFrontmatter renders inline
+  // markdown into them, so `<title>` and `<meta name="description">` never
+  // receive HTML tags or double-escaped entities.
+  const rawHero =
+    front.hero && typeof front.hero === "object"
+      ? (front.hero as Record<string, unknown>)
+      : undefined;
+  const rawHeroName = typeof rawHero?.name === "string" ? rawHero.name.trim() : "";
+  const rawHeroTagline = typeof rawHero?.tagline === "string" ? rawHero.tagline.trim() : undefined;
+
   processHomeFrontmatter(front, linkContext);
 
   const outlineSink = { outline: [] as OutlineNode[] };
-  const md = buildMd(outlineSink);
-  const tokens = md.parse(body, {});
+  const md = getMd();
+  const tokens = md.parse(body, { outlineSink });
   // Before preRenderMath turns math blocks into HTML.
   const blocks = tokens.flatMap((t) => (t.map ? [{ type: t.type, map: t.map }] : []));
   // markdown-it-mathjax3 emits math_inline / math_block tokens, not HTML, and
@@ -360,14 +383,15 @@ export async function renderMarkdown(input: RenderInput): Promise<RenderOutput> 
     resolveXref,
   });
 
-  // Title: explicit frontmatter > first h1 > derived from path.
+  // Title: explicit frontmatter > first h1 > hero.name (plain) > derived from path.
   let title: string = typeof front.title === "string" ? (front.title as string) : "";
   if (!title) {
     const h1 = outlineSink.outline.find((n) => n.depth === 1);
     title = h1?.text ?? "";
   }
+  if (!title && rawHeroName) title = rawHeroName;
   const description =
-    typeof front.description === "string" ? (front.description as string) : undefined;
+    typeof front.description === "string" ? (front.description as string) : rawHeroTagline;
   const nested = nestOutline(outlineSink.outline);
 
   return {

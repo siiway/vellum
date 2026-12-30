@@ -14,7 +14,12 @@ import { App } from "../web/App";
 import { DIAGRAM_DARK, DIAGRAM_LIGHT, STATIC_RUN } from "../web/prerendered";
 import { createVellumTheme } from "../web/theme";
 import { preloadComponents } from "../web/reactComponents";
-import type { BootstrapPayload, LocaleConfig, SocialLink, VellumConfig } from "../shared/types";
+import {
+  canonicalLocaleCode,
+  type BootstrapPayload,
+  type LocaleConfig,
+  type SocialLink,
+} from "../shared/types";
 import { PAYLOAD_LINK_ID } from "../shared/paths";
 import type { ClientAssets } from "./assets";
 import { orderStyleRules } from "./style-order";
@@ -220,20 +225,18 @@ html[data-theme="dark"] .shiki span[style*="--shiki-dark-text-decoration"]{text-
   // FluentProvider's own `.fui-FluentProviderR0` rule, and once the client
   // has switched themes the two agree.
   const otherTheme = pageTheme === "dark" ? "light" : "dark";
-  const themeTokenCss = createCSSRuleFromTheme(
-    `html[data-theme="${otherTheme}"] .fui-FluentProvider`,
-    createVellumTheme(otherTheme === "dark", site.themeColor),
-  );
+  const themeTokenCss = cachedThemeTokenCss(otherTheme, site.themeColor);
+  const faviconTag = site.favicon ? buildFaviconTag(site.favicon) : "";
 
   return `<!doctype html>
-<html lang="${escapeAttr(toBcp47(payload.route.localeCode, payload.config))}" data-theme="${payload.initialTheme}">
+<html lang="${escapeAttr(canonicalLocaleCode(payload.route.localeCode))}" data-theme="${payload.initialTheme}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="${escapeAttr(themeColor)}">
   <script>${themeScript}</script>
 ${seoHead}
-  ${site.favicon ? `<link rel="icon" type="image/svg+xml" href="${escapeAttr(site.favicon)}">` : ""}
+  ${faviconTag}
   <style id="vellum-base">${baseCss}</style>
   ${styleHtml}
   <style id="vellum-theme-tokens">${themeTokenCss}</style>
@@ -244,6 +247,36 @@ ${seoHead}
   <div id="vellum-root">${html}</div>
 </body>
 </html>`;
+}
+
+const themeTokenCache = new Map<string, string>();
+function cachedThemeTokenCss(theme: "light" | "dark", accent: string | undefined): string {
+  const key = `${theme}:${accent ?? ""}`;
+  let css = themeTokenCache.get(key);
+  if (css === undefined) {
+    css = createCSSRuleFromTheme(
+      `html[data-theme="${theme}"] .fui-FluentProvider`,
+      createVellumTheme(theme === "dark", accent),
+    );
+    themeTokenCache.set(key, css);
+  }
+  return css;
+}
+
+function buildFaviconTag(href: string): string {
+  const clean = href.split(/[?#]/)[0]!.toLowerCase();
+  const type = clean.endsWith(".svg")
+    ? "image/svg+xml"
+    : clean.endsWith(".png")
+      ? "image/png"
+      : clean.endsWith(".ico")
+        ? "image/x-icon"
+        : clean.endsWith(".webp")
+          ? "image/webp"
+          : null;
+  return type
+    ? `<link rel="icon" type="${type}" href="${escapeAttr(href)}">`
+    : `<link rel="icon" href="${escapeAttr(href)}">`;
 }
 
 // The head tags for the repo's React components the page uses
@@ -379,13 +412,13 @@ function buildSeoHead(payload: BootstrapPayload, siteOrigin: string | null): str
     lines.push(`  <link rel="canonical" href="${escapeAttr(canonicalAbsolute)}">`);
   }
   for (const alt of alternates) {
-    const tag = toBcp47(alt.loc.code, config);
+    const tag = canonicalLocaleCode(alt.loc.code);
     lines.push(
       `  <link rel="alternate" hreflang="${escapeAttr(tag)}" href="${escapeAttr(alt.href)}">`,
     );
   }
-  if (defaultLocaleConfig && !error) {
-    const defaultHref = `${origin}${swapLocalePrefix(route.canonicalUrl, currentLocale!, defaultLocaleConfig)}`;
+  if (currentLocale && defaultLocaleConfig && !error) {
+    const defaultHref = `${origin}${swapLocalePrefix(route.canonicalUrl, currentLocale, defaultLocaleConfig)}`;
     lines.push(`  <link rel="alternate" hreflang="x-default" href="${escapeAttr(defaultHref)}">`);
   }
   // The same page as Markdown, for agents. The client updates it as it
@@ -409,12 +442,12 @@ function buildSeoHead(payload: BootstrapPayload, siteOrigin: string | null): str
   }
   if (contentLocale) {
     lines.push(
-      `  <meta property="og:locale" content="${escapeAttr(toBcp47Underscore(contentLocale.code, config))}">`,
+      `  <meta property="og:locale" content="${escapeAttr(toBcp47Underscore(contentLocale.code))}">`,
     );
     for (const loc of site.locales) {
       if (loc.code === contentLocale.code) continue;
       lines.push(
-        `  <meta property="og:locale:alternate" content="${escapeAttr(toBcp47Underscore(loc.code, config))}">`,
+        `  <meta property="og:locale:alternate" content="${escapeAttr(toBcp47Underscore(loc.code))}">`,
       );
     }
   }
@@ -511,7 +544,7 @@ function buildSeoHead(payload: BootstrapPayload, siteOrigin: string | null): str
       ...(publishedTime ? { datePublished: publishedTime } : {}),
       ...(modifiedTime ? { dateModified: modifiedTime } : {}),
       ...(author ? { author: { "@type": "Person", name: author } } : {}),
-      ...(contentLocale ? { inLanguage: toBcp47(contentLocale.code, config) } : {}),
+      ...(contentLocale ? { inLanguage: canonicalLocaleCode(contentLocale.code) } : {}),
       publisher: {
         "@type": "Organization",
         name: site.title,
@@ -576,29 +609,9 @@ function collectTags(fm: Record<string, unknown>): string[] {
   return out;
 }
 
-// Locale-code → BCP-47 mapping. Our config uses bare ISO 639-1 codes ("en",
-// "zh"). For HTML lang= and hreflang= we'd ideally use a full tag like
-// "en-US" or "zh-CN" — but only when the author hasn't already given us one.
-//
-// Expansion uses CLDR's likely-subtags data via `Intl.Locale.maximize()`
-// (built into the JS runtime — same Unicode-curated dataset every modern
-// system uses, no hand-maintained alias table). `maximize()` returns
-// language + script + region; we keep language + region and drop the
-// script subtag, which HTML/hreflang readers don't expect. Codes the
-// runtime can't parse fall through unchanged.
-function toBcp47(code: string, _config: VellumConfig): string {
-  if (code.includes("-")) return code;
-  try {
-    const max = new Intl.Locale(code).maximize();
-    return max.region ? `${max.language}-${max.region}` : max.language;
-  } catch {
-    return code;
-  }
-}
-
-// og:locale wants underscore, not dash ("en_US" not "en-US"). Same mapping.
-function toBcp47Underscore(code: string, config: VellumConfig): string {
-  return toBcp47(code, config).replace("-", "_");
+// og:locale wants underscore, not dash ("en_US" not "en-US").
+function toBcp47Underscore(code: string): string {
+  return canonicalLocaleCode(code).replace("-", "_");
 }
 
 // Swaps the locale prefix of a canonical URL path. "/zh/prism/foo" with

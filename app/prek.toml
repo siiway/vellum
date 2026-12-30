@@ -59,7 +59,7 @@ id = "eslint"
 name = "eslint"
 entry = "bun"
 args = ["app/node_modules/eslint/bin/eslint.js"]
-files = '^app/(src|scripts)/.*\.(tsx?|jsx?|mjs|cjs)$'
+files = '^app/(src|scripts|test)/.*\.(tsx?|jsx?|mjs|cjs)$'
 language = "system"
 stages = ["pre-commit"]
 
@@ -70,6 +70,16 @@ id = "typecheck"
 name = "typecheck"
 entry = "bun"
 args = ["run", "--cwd", "app", "typecheck"]
+language = "system"
+stages = ["pre-push"]
+pass_filenames = false
+always_run = true
+
+[[repos.hooks]]
+id = "test"
+name = "test"
+entry = "bun"
+args = ["run", "--cwd", "app", "test"]
 language = "system"
 stages = ["pre-push"]
 pass_filenames = false

@@ -79,7 +79,8 @@ export function PageFooter({ meta, siteFooter }: { meta: PageMeta; siteFooter?: 
         <div>
           {meta.lastUpdated && (
             <Text>
-              {t("ui.lastUpdated")} {new Date(meta.lastUpdated.iso).toLocaleDateString(dateFmt)}
+              {t("ui.lastUpdated")}{" "}
+              {new Date(meta.lastUpdated.iso).toLocaleDateString(dateFmt, { timeZone: "UTC" })}
               {meta.lastUpdated.author
                 ? ` · ${t("ui.lastUpdatedBy")} ${meta.lastUpdated.author}`
                 : ""}
@@ -107,6 +108,8 @@ export function PageFooter({ meta, siteFooter }: { meta: PageMeta; siteFooter?: 
               icon={<Edit16Regular />}
               as="a"
               href={meta.editUrl}
+              target="_blank"
+              rel="noopener noreferrer"
             >
               {t("ui.edit")}
             </Button>

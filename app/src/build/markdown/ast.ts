@@ -242,7 +242,8 @@ function spliceIncludes(blocks: Block[], entries: Map<string, IncludePlaceholder
     }
     // Recurse into containers.
     if (b.type === "blockquote" || b.type === "callout") spliceIncludes(b.children, entries);
-    else if (b.type === "list") b.items.forEach((it) => spliceIncludes(it.children, entries));
+    else if (b.type === "list" || b.type === "footnotes")
+      b.items.forEach((it) => spliceIncludes(it.children, entries));
     else if (
       b.type === "opsRow" ||
       b.type === "opsColumn" ||
@@ -610,7 +611,7 @@ function parseBlocks(
         kind: (m.type as "content" | "icon" | "complex" | undefined) ?? "content",
         lightbox: m.lightbox || undefined,
         border: m.border === "true" ? true : m.border === "false" ? false : undefined,
-        caption: undefined,
+        caption: m.caption || undefined,
       });
       i++;
       continue;
@@ -753,6 +754,47 @@ function parseBlocks(
       continue;
     }
 
+    // Footnotes section emitted by markdown-it-footnote.
+    if (tok.type === "footnote_block_open") {
+      const closeIdx = findMatchingClose(
+        tokens,
+        i,
+        "footnote_block_open",
+        "footnote_block_close",
+        end,
+      );
+      const items: Array<{ id: number; label: string; children: Block[] }> = [];
+      let j = i + 1;
+      while (j < closeIdx) {
+        const ft = tokens[j]!;
+        if (ft.type === "footnote_open") {
+          const itemEnd = findMatchingClose(tokens, j, "footnote_open", "footnote_close", closeIdx);
+          const meta = (ft.meta ?? {}) as { id?: number; label?: string };
+          const inner = parseBlocks(
+            tokens,
+            j + 1,
+            itemEnd,
+            fences,
+            mermaidBlocks,
+            includes,
+            codeIncludes,
+            opts,
+          ).blocks;
+          items.push({
+            id: meta.id ?? items.length,
+            label: meta.label ?? String((meta.id ?? items.length) + 1),
+            children: inner,
+          });
+          j = itemEnd + 1;
+        } else {
+          j++;
+        }
+      }
+      if (items.length) blocks.push({ type: "footnotes", items });
+      i = closeIdx + 1;
+      continue;
+    }
+
     if (tok.type === "html_block") {
       // Detect the GFM-alerts rewrite that emits a callout open div.
       const alertOpen = tok.content.match(
@@ -761,14 +803,19 @@ function parseBlocks(
       if (alertOpen) {
         const kind = alertOpen[1]!.toLowerCase();
         if (CALLOUT_KINDS.has(kind as CalloutKind)) {
-          // Find the matching </div> close marker.
+          // Find the matching </div> close marker, tracking nested callouts
+          // and raw `<div>` blocks so an inner `</div>` never closes early.
           let depth = 1,
             k = i + 1;
           for (; k < end; k++) {
             const tk = tokens[k]!;
-            if (tk.type === "html_block" && tk.content.trim() === "</div>") {
+            if (tk.type !== "html_block") continue;
+            const trimmed = tk.content.trim();
+            if (trimmed === "</div>") {
               depth--;
               if (depth === 0) break;
+            } else if (/^<div\b/i.test(trimmed) && !/<\/div\s*>$/i.test(trimmed)) {
+              depth++;
             }
           }
           const inner = parseBlocks(
@@ -1008,6 +1055,25 @@ function inlinesFromTokens(tokens: Token[], opts: AstBuildOptions): Inline[] {
           target: m.target,
           href: resolved?.href,
           display: m.display ?? resolved?.name,
+        });
+        break;
+      }
+      case "footnote_ref": {
+        const m = (t.meta ?? {}) as { id?: number; subId?: number; label?: string };
+        top.push({
+          type: "footnoteRef",
+          id: m.id ?? 0,
+          subId: m.subId ?? 0,
+          label: m.label ?? String((m.id ?? 0) + 1),
+        });
+        break;
+      }
+      case "footnote_anchor": {
+        const m = (t.meta ?? {}) as { id?: number; subId?: number };
+        top.push({
+          type: "footnoteBackref",
+          id: m.id ?? 0,
+          subId: m.subId ?? 0,
         });
         break;
       }

@@ -73,11 +73,17 @@ function parseYaml(raw: string): XrefMap | null {
       current = null;
     };
     for (const rawLine of lines) {
-      // Drop full-line comments and inline trailing comments outside quotes.
-      const line = rawLine.replace(/\s+#.*$/, "");
-      if (!line.trim() || line.trim().startsWith("#")) continue;
+      // Drop full-line comments and trailing `# ...` comments outside quotes.
+      const line = stripYamlComment(rawLine);
+      if (!line.trim()) continue;
       if (!inRefs) {
         if (/^references\s*:\s*$/.test(line.trim())) inRefs = true;
+        continue;
+      }
+      // Another top-level key ends the `references:` block.
+      if (/^[A-Za-z0-9_-]+\s*:/.test(line)) {
+        flush();
+        inRefs = false;
         continue;
       }
       const itemStart = line.match(/^(\s*)-\s*(.*)$/);
@@ -115,10 +121,29 @@ function parseKeyValue(s: string): { key: string; value: string } | null {
   return { key: m[1]!, value };
 }
 
+function stripYamlComment(line: string): string {
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (quote) {
+      if (ch === "\\" && quote === '"') i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "#" && (i === 0 || /\s/.test(line[i - 1]!))) {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
+const UNSAFE_HREF = /^\s*(?:javascript|vbscript|data):/i;
+
 function buildIndex(refs: XrefEntry[]): XrefMap {
   const byUid: Record<string, XrefEntry> = {};
   for (const r of refs) {
-    if (!r.uid || !r.href) continue;
+    if (!r.uid || !r.href || UNSAFE_HREF.test(r.href)) continue;
     byUid[r.uid] = r;
   }
   return { byUid };

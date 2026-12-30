@@ -39,7 +39,11 @@ export function orderRules(rules: string[], lists: string[][]): string[] {
   const families: Set<string>[] = [];
   const nodeOf = new Map<string, number>();
   rules.forEach((rule, i) => {
-    const name = /^[^{]*?\.(-?[_a-zA-Z][\w-]*)/.exec(rule)?.[1];
+    // Strip wrapping at-rule preludes (`@media (...){`, `@supports (...){`,
+    // `@container (...){`) so rules inside media/supports sheets still match
+    // their selector class name.
+    const inner = rule.replace(/^(?:@[^{]+\{\s*)+/, "");
+    const name = /^[^{]*?\.(-?[_a-zA-Z][\w-]*)/.exec(inner)?.[1];
     let node = name === undefined ? undefined : nodeOf.get(name);
     if (node === undefined) {
       node = nodes.length;

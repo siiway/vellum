@@ -48,7 +48,6 @@ import {
 import {
   Fragment,
   Suspense,
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -476,6 +475,32 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground3,
     fontSize: "0.92em",
   },
+  footnoteRef: {
+    fontSize: "0.75em",
+    lineHeight: 0,
+    verticalAlign: "super",
+    marginLeft: "1px",
+  },
+  footnoteBackref: {
+    marginLeft: "6px",
+    textDecoration: "none",
+    color: tokens.colorNeutralForeground3,
+    "&:hover": { color: tokens.colorBrandForegroundLink, textDecoration: "none" },
+  },
+  footnotes: {
+    marginTop: tokens.spacingVerticalXXL,
+    fontSize: tokens.fontSizeBase200,
+    color: tokens.colorNeutralForeground2,
+    "& ol": {
+      margin: `${tokens.spacingVerticalM} 0 0`,
+      paddingLeft: tokens.spacingHorizontalXL,
+      display: "flex",
+      flexDirection: "column",
+      gap: tokens.spacingVerticalXS,
+    },
+    "& li > :first-child": { marginTop: 0 },
+    "& li > :last-child": { marginBottom: 0 },
+  },
 });
 
 // `lang`: the content's language, when it isn't the page's.
@@ -582,6 +607,8 @@ function BlockNode({ block, styles }: { block: Block; styles: ReturnType<typeof 
       return <MermaidBlock block={block} />;
     case "html":
       return <HtmlBlock value={block.value} />;
+    case "footnotes":
+      return <FootnotesNode block={block} styles={styles} />;
     case "opsImage":
       return <OpsImageNode block={block} styles={styles} />;
     case "opsVideo":
@@ -765,6 +792,7 @@ function InlineNode({
       return (
         <Link
           href={node.href}
+          title={node.title}
           className={styles.link}
           inline
           {...(node.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
@@ -818,7 +846,68 @@ function InlineNode({
         );
       }
       return <UnresolvedXref node={node} styles={styles} />;
+    case "footnoteRef": {
+      const num = node.id + 1;
+      const refId = node.subId > 0 ? `fnref-${num}-${node.subId}` : `fnref-${num}`;
+      return (
+        <sup className={styles.footnoteRef}>
+          <Link id={refId} href={`#fn-${num}`} className={styles.link} inline data-no-router="true">
+            [{num}]
+          </Link>
+        </sup>
+      );
+    }
+    case "footnoteBackref":
+      return <FootnoteBackref id={node.id} subId={node.subId} styles={styles} />;
   }
+}
+
+function FootnoteBackref({
+  id,
+  subId,
+  styles,
+}: {
+  id: number;
+  subId: number;
+  styles: ReturnType<typeof useStyles>;
+}) {
+  const { t } = useVellum();
+  const num = id + 1;
+  const href = subId > 0 ? `#fnref-${num}-${subId}` : `#fnref-${num}`;
+  return (
+    <Link
+      href={href}
+      className={styles.footnoteBackref}
+      aria-label={t("ui.footnoteBackref")}
+      data-no-router="true"
+    >
+      ↩
+    </Link>
+  );
+}
+
+function FootnotesNode({
+  block,
+  styles,
+}: {
+  block: Extract<Block, { type: "footnotes" }>;
+  styles: ReturnType<typeof useStyles>;
+}) {
+  const { t } = useVellum();
+  return (
+    <section className={styles.footnotes} aria-label={t("ui.footnotes")}>
+      <Divider />
+      <ol>
+        {block.items.map((item) => (
+          <li key={item.id} id={`fn-${item.id + 1}`}>
+            {item.children.map((b, i) => (
+              <BlockNode key={i} block={b} styles={styles} />
+            ))}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
 }
 
 // The few nodes that need the UI's text read it themselves, so the many
@@ -1150,12 +1239,26 @@ function CopyButton({
 }) {
   const { t } = useVellum();
   const [copied, setCopied] = useState(false);
-  const onCopy = useCallback(() => {
-    navigator.clipboard?.writeText(source.current?.textContent ?? "").then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1200);
-    });
-  }, [source]);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+    },
+    [],
+  );
+  function onCopy() {
+    const text = source.current?.textContent ?? "";
+    navigator.clipboard
+      ?.writeText(text)
+      .then(() => {
+        setCopied(true);
+        if (timerRef.current !== null) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => setCopied(false), 1200);
+      })
+      .catch(() => {
+        // Clipboard permission denied or insecure context — ignore quietly.
+      });
+  }
   const label = t(copied ? "ui.copied" : "ui.copyCode");
   return (
     <Tooltip content={label} relationship="label">
@@ -1285,10 +1388,11 @@ function OpsZoneNode({
   block: Extract<Block, { type: "opsZone" }>;
   styles: ReturnType<typeof useStyles>;
 }) {
+  const { navigations } = useVellum();
   const [pivot, setPivot] = useState<string | null>(null);
   useEffect(() => {
     setPivot(readActivePivot());
-  }, []);
+  }, [navigations]);
 
   // Pre-render + initial hydrate: show every zone so the pre-rendered HTML is
   // consistent across pivot choices. Once we know the active pivot on the

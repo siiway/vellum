@@ -1,9 +1,11 @@
 import {
   Button,
+  Divider,
   Drawer,
   DrawerBody,
   DrawerHeader,
   DrawerHeaderTitle,
+  Link,
   Text,
   Title1,
   tokens,
@@ -12,6 +14,9 @@ import { Dismiss20Regular } from "@fluentui/react-icons";
 import { makeStyles } from "../css";
 import { useState, useEffect, lazy, Suspense } from "react";
 import { useVellum } from "../context";
+import { isComposing } from "../keys";
+import { canonicalHref } from "../../shared/paths";
+import { canonicalLocaleCode, type NavItem } from "../../shared/types";
 import { NavBar } from "./NavBar";
 import { Sidebar } from "./Sidebar";
 import { Outline } from "./Outline";
@@ -24,7 +29,6 @@ import { HomeLayout } from "./HomeLayout";
 import { MSLearnHome } from "./MSLearnHome";
 import { LanguagesPage } from "./LanguagesPage";
 import { FallbackNotice } from "./FallbackNotice";
-import { canonicalLocaleCode } from "../../shared/types";
 
 // SearchDialog stays lazy because it's only mounted after the user opens search
 // (Ctrl+K / "/"), so its chunk is never SSRed and the Suspense boundary lives
@@ -90,6 +94,45 @@ const useStyles = makeStyles({
     fontSize: tokens.fontSizeBase300,
     fontWeight: tokens.fontWeightSemibold,
   },
+  // Top nav links inside the mobile drawer, shown only below 720px where
+  // NavBar hides its horizontal navLinks row.
+  mobileNav: {
+    display: "none",
+    "@media (max-width: 720px)": {
+      display: "flex",
+      flexDirection: "column",
+      gap: "2px",
+      marginBottom: "12px",
+    },
+  },
+  mobileNavGroup: {
+    padding: "10px 10px 4px",
+    fontSize: "12px",
+    color: tokens.colorNeutralForeground3,
+  },
+  mobileNavLink: {
+    display: "flex",
+    alignItems: "center",
+    minHeight: "32px",
+    paddingInline: "10px",
+    borderRadius: tokens.borderRadiusMedium,
+    color: tokens.colorNeutralForeground2,
+    textDecoration: "none",
+    fontSize: "13px",
+    fontWeight: tokens.fontWeightMedium,
+    "&:hover": {
+      backgroundColor: tokens.colorNeutralBackground3,
+      color: tokens.colorNeutralForeground1,
+      textDecoration: "none",
+    },
+  },
+  mobileNavDivider: {
+    display: "none",
+    "@media (max-width: 720px)": {
+      display: "block",
+      marginBottom: "12px",
+    },
+  },
 });
 
 export function Layout() {
@@ -107,10 +150,17 @@ export function Layout() {
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (isComposing(e)) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSearchOpen((s) => !s);
-      } else if (e.key === "/" && document.activeElement?.tagName !== "INPUT") {
+      } else if (
+        e.key === "/" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !isEditableElement(document.activeElement)
+      ) {
         e.preventDefault();
         setSearchOpen(true);
       }
@@ -126,6 +176,10 @@ export function Layout() {
   const isSearch = layoutKind === "search";
   const isMsLearn = layoutKind === "ms-learn";
   const isLanguages = layoutKind === "languages";
+  const hasSidebar = !isHome && !isSearch && !isMsLearn && !isLanguages && sidebar.length > 0;
+  const navItems = data.repoNav ?? config.nav ?? [];
+  const hasDrawer = hasSidebar || navItems.length > 0;
+  const local = (href: string) => canonicalHref(href, config, data.route.localeCode);
   // The language of a page shown from another locale's.
   const { fallbackLocale } = page.meta;
   const lang = fallbackLocale ? canonicalLocaleCode(fallbackLocale) : undefined;
@@ -135,11 +189,8 @@ export function Layout() {
       <LoadingBar />
       <NavBar
         onOpenSearch={() => setSearchOpen(true)}
-        onOpenSidebar={
-          !isHome && !isSearch && !isMsLearn && !isLanguages
-            ? () => setSidebarOpen(true)
-            : undefined
-        }
+        onOpenSidebar={hasDrawer ? () => setSidebarOpen(true) : undefined}
+        mobileMenuMode={hasSidebar ? "sidebar" : "nav"}
       />
       {isLanguages ? (
         <LanguagesPage />
@@ -176,7 +227,7 @@ export function Layout() {
                   )}
                 </header>
               )}
-              <MarkdownAst ast={page.ast} lang={lang} />
+              <MarkdownAst key={data.route.canonicalUrl} ast={page.ast} lang={lang} />
               <PageFooter meta={page.meta} siteFooter={config.site.footer} />
             </article>
           </main>
@@ -188,11 +239,9 @@ export function Layout() {
           <SearchDialog open={searchOpen} onOpenChange={setSearchOpen} />
         </Suspense>
       )}
-      {/* Mobile sidebar Drawer. The desktop sidebar in the grid above is
-          hidden under 960px via its own media query; this overlay variant
-          takes over at the same breakpoint. Always mounted (not gated on
-          isHome/isSearch) because Drawer-with-open=false renders nothing. */}
-      {sidebar.length > 0 && (
+      {/* Mobile navigation Drawer: carries top-level nav links below 720px
+          and the sidebar below 960px. */}
+      {hasDrawer && (
         <Drawer
           type="overlay"
           position="start"
@@ -219,11 +268,61 @@ export function Layout() {
             </DrawerHeaderTitle>
           </DrawerHeader>
           <DrawerBody>
-            <Sidebar groups={sidebar} variant="mobile" />
+            {navItems.length > 0 && (
+              <>
+                <nav className={styles.mobileNav} aria-label={t("ui.nav.primary")}>
+                  {navItems.map((item) => (
+                    <MobileNavItem key={item.text} item={item} local={local} styles={styles} />
+                  ))}
+                </nav>
+                {hasSidebar && <Divider className={styles.mobileNavDivider} />}
+              </>
+            )}
+            {hasSidebar && <Sidebar groups={sidebar} variant="mobile" />}
           </DrawerBody>
         </Drawer>
       )}
       <VueIslands />
     </div>
   );
+}
+
+function MobileNavItem({
+  item,
+  local,
+  styles,
+}: {
+  item: NavItem;
+  local: (href: string) => string;
+  styles: ReturnType<typeof useStyles>;
+}) {
+  if (item.items?.length) {
+    return (
+      <div>
+        <div className={styles.mobileNavGroup}>{item.text}</div>
+        {item.items.map((sub) => (
+          <MobileNavItem key={sub.text} item={sub} local={local} styles={styles} />
+        ))}
+      </div>
+    );
+  }
+  const href = item.link ? local(item.link) : "#";
+  const isExternal = /^[a-z]+:\/\//i.test(href);
+  return (
+    <Link
+      href={href}
+      appearance="subtle"
+      className={styles.mobileNavLink}
+      {...(isExternal ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+    >
+      {item.text}
+    </Link>
+  );
+}
+
+function isEditableElement(el: Element | null): boolean {
+  if (!el) return false;
+  const tag = el.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  return (el as HTMLElement).isContentEditable;
 }

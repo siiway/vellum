@@ -27,7 +27,6 @@ import {
   transformerNotationFocus,
   transformerNotationErrorLevel,
   transformerNotationWordHighlight,
-  transformerMetaHighlight,
 } from "@shikijs/transformers";
 
 type GrammarModule = Promise<{ default: LanguageRegistration[] }>;
@@ -564,9 +563,6 @@ export async function highlightCode(rawCode: string, info: string): Promise<stri
         transformerNotationFocus({ matchAlgorithm: "v3" }),
         transformerNotationErrorLevel({ matchAlgorithm: "v3" }),
         transformerNotationWordHighlight({ matchAlgorithm: "v3" }),
-        // `{1,3-5}` in the fence info — Shiki's own meta-string handler keeps
-        // the existing `ts {1,3-5}` syntax working alongside our own.
-        transformerMetaHighlight(),
         // Vellum-specific transforms: layer on the highlight-lines we parsed
         // from the fence info AND tag <pre> with our line-numbers class.
         {

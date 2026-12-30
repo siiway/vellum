@@ -17,6 +17,7 @@ import type {
   VellumConfig,
 } from "../shared/types";
 import { localeSourcePrefix, sourceLocale } from "../shared/types";
+import { t } from "../shared/i18n";
 import { fetchFirstSourceFile, readSourceFile, listSourceFiles, docsRootPrefix } from "./sources";
 import { memo } from "./memo";
 import { isPagePath } from "./routes";
@@ -60,7 +61,8 @@ function resolveLocale(
 // When the current locale has no entry, we fall back to root.
 interface NativeSidebar {
   groups?: SidebarGroup[];
-  locales?: Record<string, { groups: SidebarGroup[] }>;
+  nav?: NavItem[];
+  locales?: Record<string, { groups?: SidebarGroup[]; nav?: NavItem[] }>;
 }
 
 export function loadSidebar(
@@ -173,14 +175,33 @@ function toSidebarGroups(value: unknown): SidebarGroup[] {
   }
   const groups: SidebarGroup[] = [];
   for (const list of lists) {
+    // Top-level link-only items (VitePress allows mixing standalone links with
+    // groups in a sidebar array) are collected into a headingless group.
+    let loose: SidebarItem[] = [];
+    const flushLoose = () => {
+      if (loose.length) {
+        groups.push({ text: "", items: loose });
+        loose = [];
+      }
+    };
     for (const g of list.items) {
-      if (!isRecord(g) || !Array.isArray(g.items)) continue;
-      groups.push({
-        text: str(g.text) ?? "",
-        collapsed: bool(g.collapsed),
-        items: toSidebarItems(g.items, str(g.base) ?? list.base),
-      });
+      if (!isRecord(g)) continue;
+      if (Array.isArray(g.items)) {
+        flushLoose();
+        groups.push({
+          text: str(g.text) ?? "",
+          collapsed: bool(g.collapsed),
+          items: toSidebarItems(g.items, str(g.base) ?? list.base),
+        });
+      } else {
+        const text = str(g.text);
+        const link = str(g.link);
+        if (text !== undefined && link !== undefined) {
+          loose.push({ text, link: withBase(link, list.base) });
+        }
+      }
     }
+    flushLoose();
   }
   return groups;
 }
@@ -286,6 +307,7 @@ async function buildFromTree(
     );
   }
 
+  const overviewLabel = t(resolved.code, "ui.sidebar.overview");
   // A locale root's README is its index page, unless there's an index.md.
   const hasIndex = files.includes("index");
   // One item per page: `x.md` in one locale and `x/index.md` in another
@@ -310,7 +332,7 @@ async function buildFromTree(
       // Nested page: group by first directory segment.
       const dir = parts[0]!;
       const leaf = parts[parts.length - 1]!;
-      const display = leaf === "index" ? "Overview" : titleCase(leaf.replace(/[-_]/g, " "));
+      const display = leaf === "index" ? overviewLabel : titleCase(leaf.replace(/[-_]/g, " "));
       let bucket = groups.get(dir);
       if (!bucket) {
         bucket = [];
@@ -321,11 +343,11 @@ async function buildFromTree(
   }
 
   // Sort items inside each group so the order is deterministic regardless of
-  // the file listing order; put "Overview"/index landing pages first.
+  // the file listing order; put Overview/index landing pages first.
   function sortItems(items: SidebarItem[]) {
     items.sort((a, b) => {
-      const aIsOverview = a.text === "Overview" || a.link?.endsWith(`/${repo.slug}`);
-      const bIsOverview = b.text === "Overview" || b.link?.endsWith(`/${repo.slug}`);
+      const aIsOverview = a.text === overviewLabel || a.link?.endsWith(`/${repo.slug}`);
+      const bIsOverview = b.text === overviewLabel || b.link?.endsWith(`/${repo.slug}`);
       if (aIsOverview && !bIsOverview) return -1;
       if (bIsOverview && !aIsOverview) return 1;
       return a.text.localeCompare(b.text);
@@ -377,35 +399,31 @@ function pickNativeLocale(
   return native.groups ?? null;
 }
 
+function rewriteRepoHref(href: string, repoSlug: string, resolved: LocaleResolution): string {
+  if (/^[a-z][a-z\d+.-]*:/i.test(href) || href.startsWith("//") || href.startsWith("#")) {
+    return href;
+  }
+  const urlPrefix = resolved.urlPrefix;
+  const base = `${urlPrefix ? `/${urlPrefix}` : ""}/${repoSlug}`;
+  const srcPrefix = resolved.srcPrefix;
+
+  let path = href;
+  if (srcPrefix && path.startsWith(`/${srcPrefix}/`)) {
+    path = path.slice(`/${srcPrefix}`.length);
+  } else if (srcPrefix && path === `/${srcPrefix}`) {
+    path = "/";
+  }
+
+  if (path.startsWith("/")) return `${base}${path}`.replace(/\/+/g, "/");
+  return `${base}/${path}`.replace(/\/+/g, "/");
+}
+
 function localize(
   groups: SidebarGroup[],
   repoSlug: string,
   resolved: LocaleResolution,
 ): SidebarGroup[] {
-  // URL-side prefix (always — even for the default locale, now that it
-  // carries its own URL prefix). Locale-first canonical: `/{urlPrefix}/{repoSlug}`.
-  const urlPrefix = resolved.urlPrefix;
-  const base = `${urlPrefix ? `/${urlPrefix}` : ""}/${repoSlug}`;
-  // Authored configs sometimes write paths prefixed with the locale's
-  // *source* directory (the VitePress convention — `/zh/getting-started`
-  // inside the zh sidebar). Strip those before prepending our canonical
-  // base so we don't double the segment.
-  const srcPrefix = resolved.srcPrefix;
-
-  function rewrite(href: string): string {
-    if (/^[a-z]+:\/\//i.test(href) || href.startsWith("mailto:") || href.startsWith("#"))
-      return href;
-
-    let path = href;
-    if (srcPrefix && path.startsWith(`/${srcPrefix}/`)) {
-      path = path.slice(`/${srcPrefix}`.length);
-    } else if (srcPrefix && path === `/${srcPrefix}`) {
-      path = "/";
-    }
-
-    if (path.startsWith("/")) return `${base}${path}`.replace(/\/+/g, "/");
-    return `${base}/${path}`.replace(/\/+/g, "/");
-  }
+  const rewrite = (href: string) => rewriteRepoHref(href, repoSlug, resolved);
 
   function mapItem(item: SidebarItem): SidebarItem {
     return {
@@ -422,34 +440,50 @@ function localize(
   }));
 }
 
-// Per-repo top navigation. Reads from either our native vellum.json (nav field)
-// or VitePress themeConfig.nav. Localized so links land inside this repo + locale.
+// Per-repo top navigation. Reads from either our native vellum.json (per-locale
+// `locales[code].nav` or top-level `nav`) or VitePress themeConfig.nav.
+// Localized so links land inside this repo + locale.
 export function loadRepoNav(
   repo: RepoConfig,
   locale: LocaleConfig,
   defaultLocaleCode: string,
 ): Promise<NavItem[] | null> {
   const resolved = resolveLocale(locale, defaultLocaleCode, repo);
-  return memo(`nav:${repo.slug}:${resolved.code}`, () => buildRepoNav(repo, resolved));
+  return memo(`nav:${repo.slug}:${resolved.code}`, () =>
+    buildRepoNav(repo, resolved, defaultLocaleCode),
+  );
+}
+
+function pickNativeNav(
+  native: NativeSidebar,
+  localeCode: string,
+  defaultLocale: string,
+): NavItem[] | null {
+  if (native.locales) {
+    const direct = native.locales[localeCode]?.nav;
+    if (Array.isArray(direct) && direct.length) return direct;
+    if (localeCode === defaultLocale && Array.isArray(native.locales.root?.nav)) {
+      if (native.locales.root!.nav.length) return native.locales.root!.nav;
+    }
+    if (Array.isArray(native.locales.root?.nav) && native.locales.root!.nav.length) {
+      return native.locales.root!.nav;
+    }
+  }
+  return Array.isArray(native.nav) && native.nav.length ? native.nav : null;
 }
 
 async function buildRepoNav(
   repo: RepoConfig,
   resolved: LocaleResolution,
+  defaultLocaleCode: string,
 ): Promise<NavItem[] | null> {
   let nav: NavItem[] | null = null;
 
-  // 1. vellum.json native format.
-  const nativeText = await readSourceFile(repo, `${docsRootPrefix(repo.docsRoot)}vellum.json`);
-  if (nativeText) {
-    try {
-      const data = JSON.parse(nativeText) as { nav?: NavItem[] };
-      if (Array.isArray(data.nav) && data.nav.length) {
-        nav = localizeNav(data.nav, repo.slug, resolved);
-      }
-    } catch {
-      // Fall through to VitePress.
-    }
+  // 1. vellum.json native format (per-locale nav or top-level nav).
+  const native = await tryLoadNative(repo);
+  if (native) {
+    const fromNative = pickNativeNav(native, resolved.code, defaultLocaleCode);
+    if (fromNative) nav = localizeNav(fromNative, repo.slug, resolved);
   }
 
   if (!nav) {
@@ -500,26 +534,7 @@ async function buildRepoSocialLinks(repo: RepoConfig): Promise<SocialLink[] | nu
 }
 
 function localizeNav(items: NavItem[], repoSlug: string, resolved: LocaleResolution): NavItem[] {
-  // URL-side prefix anchors every link to the canonical locale-first path.
-  const urlPrefix = resolved.urlPrefix;
-  const base = `${urlPrefix ? `/${urlPrefix}` : ""}/${repoSlug}`;
-  // Source-side prefix is what authors write inside their locale-keyed
-  // config (e.g. `/zh/getting-started`); strip it before reattaching our
-  // canonical base.
-  const srcPrefix = resolved.srcPrefix;
-
-  function rewrite(href: string): string {
-    if (/^[a-z]+:\/\//i.test(href) || href.startsWith("mailto:") || href.startsWith("#"))
-      return href;
-    let path = href;
-    if (srcPrefix && path.startsWith(`/${srcPrefix}/`)) {
-      path = path.slice(`/${srcPrefix}`.length);
-    } else if (srcPrefix && path === `/${srcPrefix}`) {
-      path = "/";
-    }
-    if (path.startsWith("/")) return `${base}${path}`.replace(/\/+/g, "/");
-    return `${base}/${path}`.replace(/\/+/g, "/");
-  }
+  const rewrite = (href: string) => rewriteRepoHref(href, repoSlug, resolved);
 
   function mapItem(item: NavItem): NavItem {
     return {

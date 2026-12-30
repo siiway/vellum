@@ -39,7 +39,12 @@ export type Inline =
   // `href` is the resolved URL when the build found a matching xrefmap entry;
   // when unresolved, the client renders the uid as monospace fallback text.
   // `display` carries optional link text (from `[text](xref:uid)` form).
-  | { type: "xref"; target: string; href?: string; display?: string };
+  | { type: "xref"; target: string; href?: string; display?: string }
+  // Inline footnote reference (`[^1]`). `id` is 0-based; `subId` disambiguates
+  // multiple references to the same footnote.
+  | { type: "footnoteRef"; id: number; subId: number; label: string }
+  // Back-link emitted at the end of a footnote item pointing to its reference.
+  | { type: "footnoteBackref"; id: number; subId: number };
 
 export type Block =
   | {
@@ -145,6 +150,11 @@ export type Block =
       tabs: Array<{ id: string; title: string; children: Block[] }>;
     }
   | { type: "html"; value: string }
+  // Footnotes section emitted by markdown-it-footnote at the end of a page.
+  | {
+      type: "footnotes";
+      items: Array<{ id: number; label: string; children: Block[] }>;
+    }
   // A run of static blocks (isStaticBlock) that only the page's HTML holds.
   // Only in the payload the client hydrates a page from (leanAst), without
   // `html`: the client takes the run's markup from the page.
@@ -160,6 +170,7 @@ export function walkBlocks(blocks: Block[], fn: (b: Block) => void): void {
     fn(b);
     if (b.type === "blockquote" || b.type === "callout") walkBlocks(b.children, fn);
     else if (b.type === "list") b.items.forEach((it) => walkBlocks(it.children, fn));
+    else if (b.type === "footnotes") b.items.forEach((it) => walkBlocks(it.children, fn));
     else if (
       b.type === "opsRow" ||
       b.type === "opsColumn" ||
@@ -213,6 +224,7 @@ export function isStaticBlock(block: Block): boolean {
     case "heading":
       return block.children.every(isStaticInline);
     case "list":
+    case "footnotes":
       return block.items.every((item) => item.children.every(isStaticBlock));
     case "blockquote":
     case "opsRow":
@@ -303,6 +315,11 @@ function leanBlock(block: Block): Block {
       return { ...rest, key: contentKey(block.code) };
     }
     case "list":
+      return {
+        ...block,
+        items: block.items.map((item) => ({ ...item, children: item.children.map(leanBlock) })),
+      };
+    case "footnotes":
       return {
         ...block,
         items: block.items.map((item) => ({ ...item, children: item.children.map(leanBlock) })),

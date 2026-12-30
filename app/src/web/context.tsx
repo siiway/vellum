@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { BootstrapPayload } from "../shared/types";
+import { canonicalLocaleCode, type BootstrapPayload } from "../shared/types";
 import { PAYLOAD_LINK_ID, canonicalHref, payloadPath } from "../shared/paths";
 import { t as translate, type MessageKey } from "../shared/i18n";
 
@@ -259,10 +259,11 @@ export function VellumProvider({
           : { type: "top" };
         renderedRef.current = { pathname: url.pathname, search: url.search };
         setData(payload);
-        // Update document title.
+        // Update document title, lang attribute, and markdown alternate link.
         document.title = payload.page.meta.title
           ? `${payload.page.meta.title} · ${payload.config.site.title}`
           : payload.config.site.title;
+        document.documentElement.lang = canonicalLocaleCode(payload.route.localeCode);
         setMarkdownLink(payload.page.meta.markdownUrl);
         setNavigations((n) => n + 1);
       } catch (e) {

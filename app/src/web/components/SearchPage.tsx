@@ -1030,7 +1030,12 @@ export function SearchPage() {
         </div>
       )}
 
-      <div ref={listRef} className={styles.results}>
+      <div
+        ref={listRef}
+        className={styles.results}
+        role={grouped.length > 0 ? "listbox" : undefined}
+        aria-label={grouped.length > 0 ? t("ui.search") : undefined}
+      >
         {/* Not while the query ends in a bare `repo:`: the reader is
             mid-word. */}
         {started && !loading && hits.length === 0 && !endsInBareQualifier(q) && (

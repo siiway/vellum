@@ -171,13 +171,12 @@ const useStyles = makeStyles({
     },
   },
   hitExcerpt: {
-    display: "block",
+    display: "-webkit-box",
     fontSize: tokens.fontSizeBase200,
     color: tokens.colorNeutralForeground2,
     marginTop: "2px",
     overflow: "hidden",
     textOverflow: "ellipsis",
-    display_: "-webkit-box",
     WebkitLineClamp: 2,
     WebkitBoxOrient: "vertical",
     lineHeight: 1.4,
@@ -263,15 +262,33 @@ const useStyles = makeStyles({
   recentRow: {
     display: "flex",
     alignItems: "center",
-    gap: tokens.spacingHorizontalS,
-    paddingInline: tokens.spacingHorizontalM,
-    paddingBlock: tokens.spacingVerticalXS,
+    gap: tokens.spacingHorizontalXS,
+    paddingRight: tokens.spacingHorizontalXS,
     borderRadius: tokens.borderRadiusMedium,
-    cursor: "pointer",
     color: tokens.colorNeutralForeground2,
     "&:hover": {
       backgroundColor: tokens.colorSubtleBackgroundHover,
       color: tokens.colorNeutralForeground1,
+    },
+  },
+  recentBtn: {
+    flex: 1,
+    minWidth: 0,
+    display: "flex",
+    alignItems: "center",
+    gap: tokens.spacingHorizontalS,
+    paddingInline: tokens.spacingHorizontalM,
+    paddingBlock: tokens.spacingVerticalXS,
+    border: "none",
+    background: "transparent",
+    color: "inherit",
+    fontFamily: "inherit",
+    textAlign: "left",
+    cursor: "pointer",
+    borderRadius: tokens.borderRadiusMedium,
+    ":focus-visible": {
+      outline: `2px solid ${tokens.colorStrokeFocus2}`,
+      outlineOffset: "-2px",
     },
   },
   seeAllRow: {
@@ -319,8 +336,9 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
       setActiveIdx(0);
       return;
     }
-    setTimeout(() => inputRef.current?.focus(), 50);
+    const timer = setTimeout(() => inputRef.current?.focus(), 50);
     setRecent(loadRecent());
+    return () => clearTimeout(timer);
   }, [open]);
 
   // Debounced search.
@@ -473,16 +491,16 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
                     </Button>
                   </div>
                   {recent.map((r) => (
-                    <div key={r} className={styles.recentRow} onClick={() => setQ(r)}>
-                      <History24Regular />
-                      <Text className={styles.recentText}>{r}</Text>
+                    <div key={r} className={styles.recentRow}>
+                      <button type="button" className={styles.recentBtn} onClick={() => setQ(r)}>
+                        <History24Regular />
+                        <Text className={styles.recentText}>{r}</Text>
+                      </button>
                       <Button
                         appearance="subtle"
                         size="small"
                         icon={<Dismiss16Regular />}
-                        onClick={(e) => {
-                          // The row searches the query again; this only removes it.
-                          e.stopPropagation();
+                        onClick={() => {
                           setRecent(removeRecent(r));
                           inputRef.current?.focus();
                         }}
@@ -514,7 +532,14 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
                 <div
                   className={styles.seeAllRow}
                   onClick={goToFullSearch}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      goToFullSearch();
+                    }
+                  }}
                   role="button"
+                  tabIndex={0}
                   aria-label={`${t("ui.search.seeAllResults")} "${q}"`}
                 >
                   <Globe24Regular />
@@ -525,55 +550,59 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
                 </div>
               )}
 
-              {grouped.map(([repo, items]) => {
-                let runningIdx = 0;
-                // Find this group's starting index by summing earlier groups' sizes.
-                for (const [r, list] of grouped) {
-                  if (r === repo) break;
-                  runningIdx += list.length;
-                }
-                return (
-                  <div key={repo} className={styles.group}>
-                    <Caption1 className={styles.groupHeader}>{repo}</Caption1>
-                    {items.map((h, j) => {
-                      const idx = runningIdx + j;
-                      const isActive = idx === activeIdx;
-                      return (
-                        <div
-                          key={h.url}
-                          className={mergeClasses(styles.hit, isActive && styles.hitActive)}
-                          data-hit-index={idx}
-                          onMouseEnter={() => setActiveIdx(idx)}
-                          onClick={() => goToHit(h)}
-                          role="option"
-                          aria-selected={isActive}
-                        >
-                          <Document24Regular className={styles.hitIcon} />
-                          <div className={styles.hitText}>
-                            {/* Plain `span` — FluentUI's `Text` filters out
-                                `dangerouslySetInnerHTML` (not in its allowed
-                                native-props list), so the highlighted HTML
-                                never reaches the DOM through it. */}
-                            <span
-                              className={styles.hitTitle}
-                              dangerouslySetInnerHTML={{
-                                __html: h.titleHtml ?? escapeHtml(h.title),
-                              }}
-                            />
-                            <span
-                              className={styles.hitExcerpt}
-                              dangerouslySetInnerHTML={{
-                                __html: h.excerpts[0]?.html ?? "",
-                              }}
-                            />
-                            <Text className={styles.hitMeta}>{h.url}</Text>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })}
+              {grouped.length > 0 && (
+                <div role="listbox" aria-label={t("ui.search")}>
+                  {grouped.map(([repo, items]) => {
+                    let runningIdx = 0;
+                    // Find this group's starting index by summing earlier groups' sizes.
+                    for (const [r, list] of grouped) {
+                      if (r === repo) break;
+                      runningIdx += list.length;
+                    }
+                    return (
+                      <div key={repo} className={styles.group}>
+                        <Caption1 className={styles.groupHeader}>{repo}</Caption1>
+                        {items.map((h, j) => {
+                          const idx = runningIdx + j;
+                          const isActive = idx === activeIdx;
+                          return (
+                            <div
+                              key={h.url}
+                              className={mergeClasses(styles.hit, isActive && styles.hitActive)}
+                              data-hit-index={idx}
+                              onMouseEnter={() => setActiveIdx(idx)}
+                              onClick={() => goToHit(h)}
+                              role="option"
+                              aria-selected={isActive}
+                            >
+                              <Document24Regular className={styles.hitIcon} />
+                              <div className={styles.hitText}>
+                                {/* Plain `span` — FluentUI's `Text` filters out
+                                    `dangerouslySetInnerHTML` (not in its allowed
+                                    native-props list), so the highlighted HTML
+                                    never reaches the DOM through it. */}
+                                <span
+                                  className={styles.hitTitle}
+                                  dangerouslySetInnerHTML={{
+                                    __html: h.titleHtml ?? escapeHtml(h.title),
+                                  }}
+                                />
+                                <span
+                                  className={styles.hitExcerpt}
+                                  dangerouslySetInnerHTML={{
+                                    __html: h.excerpts[0]?.html ?? "",
+                                  }}
+                                />
+                                <Text className={styles.hitMeta}>{h.url}</Text>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className={styles.footer}>

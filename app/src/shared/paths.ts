@@ -23,8 +23,11 @@ export function canonicalHref(href: string, config: VellumConfig, localeCode: st
   const { locales, homepageRepo } = config.site;
   const parts = path.split("/").filter(Boolean);
 
+  const slugs = new Set(config.repos.map((r) => r.slug));
   let locale = locales.find((l) => l.prefix && l.prefix === parts[0]);
-  if (!locale) locale = locales.find((l) => l.prefix && l.code === parts[0]);
+  if (!locale && parts[0] && !slugs.has(parts[0])) {
+    locale = locales.find((l) => l.prefix && l.code === parts[0]);
+  }
   if (locale) {
     parts.shift();
   } else {

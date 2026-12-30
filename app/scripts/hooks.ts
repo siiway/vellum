@@ -6,19 +6,19 @@
 // the hooks are installed with its path. They still run from the root, over
 // the whole repository.
 
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-const app = join(import.meta.dir, "..");
+const app = join(import.meta.dirname, "..");
 const repo = join(app, "..");
 
 if (!process.env.CI && existsSync(join(repo, ".git"))) {
-  const result = Bun.spawnSync(["bunx", "prek", "install", "-f", "-c", join(app, "prek.toml")], {
+  const result = spawnSync("bunx", ["prek", "install", "-f", "-c", join(app, "prek.toml")], {
     cwd: repo,
-    stdout: "inherit",
-    stderr: "inherit",
+    stdio: "inherit",
   });
-  if (result.exitCode !== 0) {
+  if (result.status !== 0) {
     console.warn("could not install the git hooks; run `bun scripts/hooks.ts` in app/ to retry");
   }
 }

@@ -675,10 +675,11 @@ function bunInstall(dir: string): Promise<void> {
   });
 }
 
-// The version of package `pkg` in the engine: Vellum's.
+// The version of package `pkg` in the engine: Vellum's. Resolved through
+// Node's module resolution so hoisted/pnpm/npm layouts all work.
 function engineVersion(pkg: string): Promise<string> {
   return memo(`engine-version:${pkg}`, async () => {
-    const file = join(APP_ROOT, "node_modules", pkg, "package.json");
+    const file = appRequire.resolve(`${pkg}/package.json`);
     return (JSON.parse(await readFile(file, "utf8")) as { version: string }).version;
   });
 }
@@ -700,8 +701,13 @@ async function newerThanPage(
   });
   // Not in the install, but where esbuild looked after it: Vellum's.
   if (found.errors.length || !(await inside(packages.real, found.path))) return null;
+  const realFound = await realpath(found.path);
   const pkg = packageName(path);
-  for (let at = dirname(found.path); at.startsWith(packages.dir); at = dirname(at)) {
+  for (
+    let at = dirname(realFound);
+    at === packages.real || at.startsWith(packages.real + sep);
+    at = dirname(at)
+  ) {
     let manifest: { name?: string; version?: string };
     try {
       manifest = JSON.parse(await readFile(join(at, "package.json"), "utf8")) as typeof manifest;
