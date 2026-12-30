@@ -87,8 +87,11 @@ function serializeNode(node: DomNode, opts: SanitizeSvgOptions): string {
       .filter((c) => c.type === "text")
       .map((c) => c.data ?? "")
       .join("")
-      // Prevent raw CSS text from breaking out of the `<style>` element.
-      .replace(/<\/style/gi, "<\\/style");
+      // Escape every `<` as a CSS escape (`\3c `) so entity/CDATA-decoded
+      // markup (`&lt;script&gt;`, `&lt;img&gt;`, `</style>`) can never be
+      // parsed as tags inside SVG foreign-content DATA state, while preserving
+      // combinators like `#a > .b`.
+      .replace(/</g, "\\3c ");
     return `<${tag}${attrs}>${css}</${tag}>`;
   }
 

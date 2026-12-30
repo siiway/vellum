@@ -160,6 +160,9 @@ function renderMathTokens(tokens: Array<Token>, mathMd: MarkdownIt): void {
           const html = rule(tok.children, j, mathMd.options, {}, mathMd.renderer);
           child.type = "html_inline";
           child.content = html;
+          // Mark genuine MathJax output so ast.ts trusts only build-generated
+          // inline math and never author-written `<mjx-container>` HTML.
+          child.meta = { vellumMath: true };
         }
       }
     }

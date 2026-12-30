@@ -172,7 +172,7 @@ describe("Markdown, Outline, and SSR XSS hardening", () => {
     const md = [
       "<div><scr<script></script>ipt>alert(1)</script></div>",
       "",
-      'Hello <img src=x onerror="alert(1)"> and <svg onload="alert(1)"> and <a href="javascript:alert(1)">bad</a>.',
+      'Hello <img src=x onerror="alert(1)"> and <svg onload="alert(1)"> and <a href="javascript:alert(1)">bad</a> and <input type="checkbox" autofocus onfocus="alert(1)"> and <mjx-container tabindex="0" autofocus onfocus="alert(1)"> there.',
       "",
       '<Button as="a" href="javascript:alert(1)">bad</Button>',
       "",
@@ -184,7 +184,7 @@ describe("Markdown, Outline, and SSR XSS hardening", () => {
       "",
       ':::image source="javascript:alert(1)" alt-text="bad":::',
       "",
-      '<div><a href="javascript:alert(1)">block</a><iframe src="javascript:alert(1)"></iframe><svg/onload="alert(1)"></div>',
+      '<div><a href="javascript:alert(1)">block</a><iframe src="javascript:alert(1)"></iframe><svg/onload="alert(1)"><style>&lt;script&gt;alert(1)&lt;/script&gt;</style><set attributeName="href" to="javascript:alert(1)" /><use href="https://evil.com/x.svg#id" /></svg><meta http-equiv="refresh" content="0;url=javascript:alert(1)"><base href="https://evil.com/"><object data="https://evil.com/x.svg"></object><embed src="https://evil.com/x.svg"></div>',
     ].join("\n");
 
     const rendered = await renderMarkdown({ source: md, linkContext: baseCtx });
@@ -194,6 +194,7 @@ describe("Markdown, Outline, and SSR XSS hardening", () => {
     assert.equal(para?.type, "paragraph");
     assert.ok(!JSON.stringify(para).includes("onerror"));
     assert.ok(!JSON.stringify(para).includes("onload"));
+    assert.ok(!JSON.stringify(para).includes("onfocus"));
     assert.ok(!JSON.stringify(para).includes("javascript:"));
     assert.equal(
       rendered.ast.blocks.some((b) => b.type === "opsVideo"),
@@ -234,15 +235,23 @@ describe("Markdown, Outline, and SSR XSS hardening", () => {
     assert.ok(!html.includes("javascript:alert(1)"));
     assert.ok(!html.includes("onerror="));
     assert.ok(!html.includes("onload="));
+    assert.ok(!html.includes("onfocus="));
     assert.ok(!html.includes("<script>alert(1)"));
+    assert.ok(!html.includes("<set"));
+    assert.ok(!html.includes("evil.com"));
+    assert.ok(!html.includes("<meta http-equiv"));
+    assert.ok(!html.includes("<base "));
+    assert.ok(!html.includes("<object "));
+    assert.ok(!html.includes("<embed "));
   });
 });
 
 describe("SVG sanitizer", () => {
-  it("strips active elements, event handlers, external <use>, and unsafe links from SVGs", () => {
+  it("strips active elements, event handlers, external <use>, style mXSS, and unsafe links from SVGs", () => {
     const evil = [
       '<svg viewBox="0 0 24 24" onload="alert(1)">',
-      "<style>#a > .b { fill: red; }</style>",
+      "<style>#a > .b { fill: red; } &lt;script&gt;alert(1)&lt;/script&gt; &lt;img src=x onerror=alert(1)&gt;</style>",
+      "<style><![CDATA[<img src=x onerror=alert(2)>]]></style>",
       "<script>alert(1)</script>",
       '<set attributeName="href" to="javascript:alert(1)" />',
       '<use href="https://evil.com/x.svg#icon" />',
@@ -258,9 +267,11 @@ describe("SVG sanitizer", () => {
     assert.ok(mermaidOut.includes('href="#local-marker"'));
     assert.ok(mermaidOut.includes("<foreignObject>"));
     assert.ok(!mermaidOut.includes("<script"));
+    assert.ok(!mermaidOut.includes("<img src=x"));
+    assert.ok(mermaidOut.includes("\\3c script>"));
     assert.ok(!mermaidOut.includes("onload"));
     assert.ok(!mermaidOut.includes("onclick"));
-    assert.ok(!mermaidOut.includes("onerror"));
+    assert.ok(!mermaidOut.includes('onerror="alert(1)"'));
     assert.ok(!mermaidOut.includes("javascript:"));
     assert.ok(!mermaidOut.includes("evil.com"));
     assert.ok(!mermaidOut.includes("<set"));
@@ -387,12 +398,18 @@ describe("Build loader security", () => {
     assert.ok(env.GIT_CONFIG_VALUE_3?.startsWith("AUTHORIZATION: basic "));
   });
 
-  it("rejects npm alias @file:, patchedDependencies, and local bun.lock resolutions", () => {
+  it("rejects npm alias @file:/relative paths, patchedDependencies, and unicode-escaped bun.lock resolutions", () => {
     assert.throws(() =>
       checkManifest(
         JSON.stringify({ dependencies: { a: "npm:evil@file:/etc/passwd" } }),
         "package.json",
       ),
+    );
+    assert.throws(() =>
+      checkManifest(JSON.stringify({ dependencies: { a: "npm:foo@../local" } }), "package.json"),
+    );
+    assert.throws(() =>
+      checkManifest(JSON.stringify({ dependencies: { a: "npm:foo@/etc/passwd" } }), "package.json"),
     );
     assert.throws(() =>
       checkManifest(
@@ -403,7 +420,14 @@ describe("Build loader security", () => {
     assert.throws(() =>
       checkLockfile('{"packages":{"a":["a@file:../../../etc/passwd","",{},""]}}', "bun.lock"),
     );
-    assert.throws(() => checkLockfile('{"patchedDependencies":{"a@1.0.0":"x.patch"}}', "bun.lock"));
+    assert.throws(() =>
+      checkLockfile('{"packages":{"a":["a@file\\u003a/etc/passwd","",{},""]}}', "bun.lock"),
+    );
+    assert.throws(() => checkLockfile('{"packages":{"a":["a@../local","",{},""]}}', "bun.lock"));
+    assert.throws(() => checkLockfile('{"packages":{"a":["a@/etc/passwd","",{},""]}}', "bun.lock"));
+    assert.throws(() =>
+      checkLockfile('{"patchedDependencie\\u0073":{"a@1.0.0":"x.patch"}}', "bun.lock"),
+    );
 
     // Verify Vellum's own manifest & lockfile pass without false positives.
     const ownManifest = readFileSync(join(import.meta.dirname, "../package.json"), "utf8");

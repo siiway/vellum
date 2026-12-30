@@ -66,11 +66,11 @@ function readTabHeading(
 }
 
 export function applyOpsTabs(md: MarkdownIt): void {
-  // after("inline"), not after("block"): the inline phase populates each
-  // inline token's `children`. readTabHeading inspects those children to find
-  // the `[Title](#tab/id)` link, so running before inline runs would mean we
-  // see empty children and bail on every page.
-  md.core.ruler.after("inline", "ops-tabs", (state) => {
+  // Use `push` (registered right before `vellum-anchors` in index.ts) so
+  // `inline`, `curly_attributes`, `emoji`, `github-task-lists`, and
+  // `smartquotes` have already processed tab content before `innerTokens` are
+  // sliced out.
+  md.core.ruler.push("ops-tabs", (state) => {
     const tokens = state.tokens;
     const out: Token[] = [];
     let i = 0;

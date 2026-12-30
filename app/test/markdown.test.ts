@@ -162,8 +162,8 @@ describe("markdown pipeline", () => {
   it("stops OPS tabs at non-tab headings, supports inline code in tab titles, and assigns heading IDs inside tabs", async () => {
     const md = [
       "## [`C#`](#tab/cs)",
-      "### Install",
-      "C# content",
+      "### Setup {#cs-setup}",
+      "- [x] Ready :rocket:",
       "",
       "## [Python](#tab/py)",
       "### Install",
@@ -183,11 +183,17 @@ describe("markdown pipeline", () => {
         ],
       );
       const tab1Heading = out.ast.blocks[0].tabs[0]?.children[0];
+      const tab1List = out.ast.blocks[0].tabs[0]?.children[1];
       const tab2Heading = out.ast.blocks[0].tabs[1]?.children[0];
       assert.equal(tab1Heading?.type, "heading");
       assert.equal(tab2Heading?.type, "heading");
-      assert.equal(tab1Heading.id, "install");
-      assert.equal(tab2Heading.id, "install-1");
+      assert.equal(tab1Heading.id, "cs-setup");
+      assert.equal(tab2Heading.id, "install");
+      assert.equal(tab1List?.type, "list");
+      if (tab1List?.type === "list") {
+        assert.equal(tab1List.items[0]?.checked, true);
+        assert.ok(JSON.stringify(tab1List).includes("🚀"));
+      }
     }
     assert.equal(out.ast.blocks[1]?.type, "heading");
     assert.equal(out.ast.blocks[2]?.type, "paragraph");

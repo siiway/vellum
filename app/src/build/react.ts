@@ -632,7 +632,8 @@ async function installPackages(repo: RepoConfig): Promise<Packages | null> {
 
 // Packages come from a registry or a URL. A local path (`file:`, `link:`,
 // a workspace, or a local patch) would install files of the machine.
-const LOCAL_SPEC_RE = /(^|[+@])(file|link|workspace|portal):|^\.{0,2}[/\\]|^~[/\\]|^[a-z]:[/\\]/i;
+const LOCAL_SPEC_RE =
+  /(^|[+@])(?:(?:file|link|workspace|portal):|\.{0,2}[/\\]|~[/\\]|[a-z]:[/\\])/i;
 
 export function checkManifest(text: string, path: string): void {
   let manifest: Record<string, unknown>;
@@ -660,24 +661,140 @@ export function checkManifest(text: string, path: string): void {
   // What `catalog:` dependencies resolve to.
   collect(manifest.catalog);
   collect(manifest.catalogs);
-  // `file:` also after a protocol (`git+file:`) or npm alias (`npm:x@file:`).
+  // `file:` / relative / absolute paths also after a protocol (`git+file:`)
+  // or npm alias (`npm:x@file:`, `npm:x@../local`).
   const local = specs.find((s) => LOCAL_SPEC_RE.test(s));
   if (local) {
     throw new Error(`${path}: "${local}" is a local path; packages come from a registry or a URL`);
   }
 }
 
-// Reject local-path resolutions (`pkg@file:...`, `pkg@link:...`, etc.) in
+// Parse JSONC (`bun.lock` uses trailing commas and optional comments) via
+// standard `JSON.parse` so all `\uXXXX` escapes are decoded before inspection.
+function parseJsonc(text: string): unknown {
+  let stripped = "";
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    const next = text[i + 1];
+    if (inString) {
+      stripped += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      stripped += ch;
+    } else if (ch === "/" && next === "/") {
+      while (i < text.length && text[i] !== "\n") i++;
+      stripped += "\n";
+    } else if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i++;
+      i++;
+    } else {
+      stripped += ch;
+    }
+  }
+  // Drop trailing commas before `}` or `]` outside strings.
+  let out = "";
+  inString = false;
+  escaped = false;
+  for (let i = 0; i < stripped.length; i++) {
+    const ch = stripped[i]!;
+    if (inString) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+    } else if (ch === ",") {
+      let j = i + 1;
+      while (j < stripped.length && /\s/.test(stripped[j]!)) j++;
+      if (stripped[j] === "}" || stripped[j] === "]") continue;
+      out += ch;
+    } else {
+      out += ch;
+    }
+  }
+  return JSON.parse(out);
+}
+
+// Reject local-path resolutions (`pkg@file:...`, `pkg@../local`,
+// `pkg@/etc/passwd`, unicode-escaped variants, or `patchedDependencies`) in
 // `bun.lock`, which could otherwise point a seemingly normal package.json
 // dependency at a file on the build machine.
 export function checkLockfile(text: string, path: string): void {
-  const m = text.match(
-    /(?:"[^"\n]*(?:@|\b(?:git\+)?)(?:file|link|workspace|portal):[^"\n]*"|"patchedDependencies"\s*:)/i,
-  );
-  if (m) {
-    throw new Error(
-      `${path}: local path or patch entry (${m[0].slice(0, 80)}) isn't allowed; packages come from a registry or a URL`,
-    );
+  let lock: unknown;
+  try {
+    lock = parseJsonc(text);
+  } catch {
+    throw new Error(`${path} isn't valid JSONC`);
+  }
+  if (!lock || typeof lock !== "object" || Array.isArray(lock)) {
+    throw new Error(`${path} must be an object`);
+  }
+  const obj = lock as Record<string, unknown>;
+  if (
+    Object.hasOwn(obj, "patchedDependencies") &&
+    obj.patchedDependencies &&
+    typeof obj.patchedDependencies === "object" &&
+    Object.keys(obj.patchedDependencies).length > 0
+  ) {
+    throw new Error(`${path}: patchedDependencies aren't allowed`);
+  }
+  const specs: string[] = [];
+  const collectStrings = (value: unknown) => {
+    if (typeof value === "string") specs.push(value.trim());
+    else if (value && typeof value === "object") Object.values(value).forEach(collectStrings);
+  };
+  collectStrings(obj.overrides);
+  collectStrings(obj.catalog);
+  collectStrings(obj.catalogs);
+  if (obj.workspaces && typeof obj.workspaces === "object") {
+    for (const ws of Object.values(obj.workspaces as Record<string, unknown>)) {
+      if (!ws || typeof ws !== "object") continue;
+      const w = ws as Record<string, unknown>;
+      for (const field of [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "patchedDependencies",
+      ]) {
+        collectStrings(w[field]);
+      }
+    }
+  }
+  if (obj.packages && typeof obj.packages === "object") {
+    for (const entry of Object.values(obj.packages as Record<string, unknown>)) {
+      if (!Array.isArray(entry)) continue;
+      const resolution = entry[0];
+      if (typeof resolution === "string") {
+        // Extract the version/specifier after the package-name `@` (skipping a
+        // leading scope `@scope/`).
+        const at = resolution.indexOf("@", resolution.startsWith("@") ? 1 : 0);
+        const spec = at >= 0 ? resolution.slice(at + 1).trim() : resolution.trim();
+        specs.push(spec);
+      }
+      const meta = entry[2];
+      if (meta && typeof meta === "object") {
+        const m = meta as Record<string, unknown>;
+        for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+          collectStrings(m[field]);
+        }
+      }
+    }
+  }
+  const local = specs.find((s) => LOCAL_SPEC_RE.test(s));
+  if (local) {
+    throw new Error(`${path}: "${local}" is a local path; packages come from a registry or a URL`);
   }
 }
 

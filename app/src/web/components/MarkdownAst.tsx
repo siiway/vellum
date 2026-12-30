@@ -662,6 +662,24 @@ function HtmlBlock({ value }: { value: string }) {
 }
 
 const EMBED_SRC_TAGS = new Set(["iframe", "embed", "object", "video", "audio", "source"]);
+const BLOCKED_HTML_TAGS = new Set([
+  "script",
+  "style",
+  "meta",
+  "base",
+  "object",
+  "embed",
+  "applet",
+  "set",
+  "animate",
+  "animatemotion",
+  "animatetransform",
+  "mpath",
+  "handler",
+  "listener",
+  "discard",
+]);
+const SAFE_FRAGMENT_RE = /^#[^\s]*$/;
 
 function sanitizeDomAttribs(tagLower: string, attribs: Record<string, string>): void {
   for (const [key, value] of Object.entries(attribs)) {
@@ -670,13 +688,15 @@ function sanitizeDomAttribs(tagLower: string, attribs: Record<string, string>): 
       delete attribs[key];
       continue;
     }
-    if (
-      (lower === "href" ||
-        lower === "xlink:href" ||
-        lower === "action" ||
-        lower === "formaction") &&
-      !isSafeHref(value)
-    ) {
+    if (lower === "href" || lower === "xlink:href") {
+      if (tagLower === "use") {
+        if (!SAFE_FRAGMENT_RE.test(value.trim())) delete attribs[key];
+      } else if (!isSafeHref(value)) {
+        delete attribs[key];
+      }
+      continue;
+    }
+    if ((lower === "action" || lower === "formaction") && !isSafeHref(value)) {
       delete attribs[key];
       continue;
     }
@@ -708,7 +728,7 @@ function parserOptions(repoComponents: readonly string[]): HTMLReactParserOption
       if (!(node instanceof DomElement)) return undefined;
       const name = node.name;
       const lower = name.toLowerCase();
-      if (lower === "script") return <Fragment />;
+      if (BLOCKED_HTML_TAGS.has(lower)) return <Fragment />;
       const own = repoComponents.includes(name);
       if (!own && !isRegisteredReactComponent(name)) {
         sanitizeDomAttribs(lower, node.attribs);

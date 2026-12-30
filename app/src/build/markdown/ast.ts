@@ -1023,9 +1023,14 @@ function inlinesFromTokens(tokens: Token[], opts: AstBuildOptions): Inline[] {
         // (open / text / close); we use the same children-stack the bold/em
         // handlers use to nest the text under the component.
         const content = t.content;
-        if (/^<script(?=[\s/>])/i.test(content)) {
+        if ((t.meta as { vellumMath?: boolean } | null)?.vellumMath === true) {
+          top.push({ type: "html", value: content });
+          break;
+        }
+        if (/^<(?:script|style)(?=[\s/>])/i.test(content)) {
+          const tag = /^<style/i.test(content) ? "style" : "script";
           // Dropped with its body, which markdown-it made into text tokens.
-          while (i + 1 < tokens.length && !isScriptClose(tokens[i + 1]!)) i++;
+          while (i + 1 < tokens.length && !isTagClose(tokens[i + 1]!, tag)) i++;
           i++;
           break;
         }
@@ -1070,6 +1075,7 @@ function inlinesFromTokens(tokens: Token[], opts: AstBuildOptions): Inline[] {
         if (
           tagOpen &&
           !NOT_PAIRED.has(tagOpen[1]!) &&
+          !BLOCKED_INLINE_TAGS.has(tagOpen[1]!) &&
           !tagOpen[2]!.trimEnd().endsWith("/") &&
           hasInlineClose(tokens, i, tagOpen[1]!)
         ) {
@@ -1085,11 +1091,14 @@ function inlinesFromTokens(tokens: Token[], opts: AstBuildOptions): Inline[] {
           break;
         }
         const tagClose = content.match(/^<\/([a-z][a-z0-9-]*)\s*>$/);
-        if (tagClose && stack.length > 1) {
-          const parent = parentOfTop(stack, out);
-          if (parent?.type === "element" && parent.tag === tagClose[1]) {
-            stack.pop();
-            break;
+        if (tagClose) {
+          if (BLOCKED_INLINE_TAGS.has(tagClose[1]!)) break;
+          if (stack.length > 1) {
+            const parent = parentOfTop(stack, out);
+            if (parent?.type === "element" && parent.tag === tagClose[1]) {
+              stack.pop();
+              break;
+            }
           }
         }
         const html = dropScripts(content);
@@ -1182,8 +1191,10 @@ function dropScripts(html: string): string {
   }
 }
 
-function isScriptClose(t: Token): boolean {
-  return t.type === "html_inline" && /^<\/script(?:[\s/>][^>]*)?>$/i.test(t.content);
+function isTagClose(t: Token, tag: "script" | "style"): boolean {
+  return (
+    t.type === "html_inline" && new RegExp(`^</${tag}(?:[\\s/>][^>]*)?>$`, "i").test(t.content)
+  );
 }
 
 function isExternal(href: string): boolean {
@@ -1226,6 +1237,24 @@ function hasInlineClose(tokens: Token[], openIdx: number, tag: string): boolean 
 const ATTR_RE = /([a-zA-Z_:][\w:.-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
 
 const EMBED_SRC_TAGS = new Set(["iframe", "embed", "object", "video", "audio", "source"]);
+const BLOCKED_INLINE_TAGS = new Set([
+  "script",
+  "style",
+  "meta",
+  "base",
+  "object",
+  "embed",
+  "applet",
+  "set",
+  "animate",
+  "animatemotion",
+  "animatetransform",
+  "mpath",
+  "handler",
+  "listener",
+  "discard",
+]);
+const SAFE_FRAGMENT_RE = /^#[^\s]*$/;
 
 // Attributes of a plain inline open tag, with character references decoded
 // (`&amp;` is `&`). Event handlers, prototype keys, and unsafe URLs are dropped.
@@ -1237,13 +1266,13 @@ function parseRawAttrs(tag: string, tagLower = ""): Record<string, string> {
   for (const [name, value] of Object.entries(el?.attribs ?? {})) {
     const lower = name.toLowerCase();
     if (isUnsafePropKey(name) || lower.startsWith("on") || lower === "srcdoc") continue;
-    if (
-      (lower === "href" ||
-        lower === "xlink:href" ||
-        lower === "action" ||
-        lower === "formaction") &&
-      !isSafeHref(value)
-    ) {
+    if (lower === "href" || lower === "xlink:href") {
+      if (tagLower === "use") {
+        if (!SAFE_FRAGMENT_RE.test(value.trim())) continue;
+      } else if (!isSafeHref(value)) {
+        continue;
+      }
+    } else if ((lower === "action" || lower === "formaction") && !isSafeHref(value)) {
       continue;
     }
     if (lower === "src" || lower === "data") {
@@ -1255,22 +1284,19 @@ function parseRawAttrs(tag: string, tagLower = ""): Record<string, string> {
   return out;
 }
 
-// Re-serializes a raw inline HTML opening/self-closing tag with unsafe
-// attributes stripped, leaving MathJax SVGs, task-list checkboxes, comments,
-// and closing tags untouched.
+// Re-serializes a raw inline HTML opening/self-closing tag with active tags
+// dropped and unsafe attributes stripped, leaving comments and harmless
+// closing tags untouched.
 function sanitizeInlineHtmlTag(html: string): string {
-  if (
-    html.startsWith("<mjx-container") ||
-    html.startsWith("<!--") ||
-    html.startsWith("</") ||
-    /<input[^>]*type=["']checkbox["']/i.test(html)
-  ) {
-    return html;
+  if (html.startsWith("<!--")) return html;
+  const closeMatch = html.match(/^<\/([a-z][a-z0-9-]*)\s*>$/i);
+  if (closeMatch) {
+    return BLOCKED_INLINE_TAGS.has(closeMatch[1]!.toLowerCase()) ? "" : html;
   }
   const m = html.match(/^<([a-z][a-z0-9-]*)([\s/>][\s\S]*)?>$/i);
   if (!m) return html;
   const tag = m[1]!.toLowerCase();
-  if (tag === "script") return "";
+  if (BLOCKED_INLINE_TAGS.has(tag)) return "";
   const selfClosing = html.trimEnd().endsWith("/>");
   const attrs = parseRawAttrs(html, tag);
   const attrStr = Object.entries(attrs)
