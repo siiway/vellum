@@ -21,26 +21,48 @@ const baseCtx: LinkContext = {
 describe("markdown pipeline", () => {
   it("renders footnotes into AST nodes with references and backrefs", async () => {
     const md = [
-      "Alpha[^one] and beta[^two].",
+      "Alpha[^one], again[^one], and beta[^two].",
       "",
       "[^one]: First **note**.",
-      "[^two]: Second note.",
+      "[^two]:",
+      "    ```txt",
+      "    fenced note",
+      "    ```",
     ].join("\n");
     const out = await renderMarkdown({ source: md, linkContext: baseCtx });
     const para = out.ast.blocks[0];
     assert.equal(para?.type, "paragraph");
     const refs = para.children.filter((n) => n.type === "footnoteRef");
-    assert.equal(refs.length, 2);
+    assert.equal(refs.length, 3);
     assert.equal(refs[0]!.id, 0);
-    assert.equal(refs[1]!.id, 1);
+    assert.equal(refs[1]!.id, 0);
+    assert.equal(refs[1]!.subId, 1);
+    assert.equal(refs[2]!.id, 1);
 
     const footnotes = out.ast.blocks.find((b) => b.type === "footnotes");
     assert.ok(footnotes && footnotes.type === "footnotes");
     assert.equal(footnotes.items.length, 2);
-    assert.equal(isStaticBlock(footnotes), true);
+    // Repeated ref emits two backrefs (subId 0 and 1) inside the paragraph.
+    const firstItemPara = footnotes.items[0]?.children[0];
+    assert.equal(firstItemPara?.type, "paragraph");
+    const firstBackrefs = firstItemPara.children.filter((n) => n.type === "footnoteBackref");
+    assert.equal(firstBackrefs.length, 2);
+    assert.deepEqual(
+      firstBackrefs.map((b) => [b.id, b.subId]),
+      [
+        [0, 0],
+        [0, 1],
+      ],
+    );
+    // Non-paragraph footnote (ending in a fence) emits a standalone backref paragraph.
+    const secondItemLast = footnotes.items[1]?.children.at(-1);
+    assert.equal(secondItemLast?.type, "paragraph");
+    const secondBackrefs = secondItemLast.children.filter((n) => n.type === "footnoteBackref");
+    assert.equal(secondBackrefs.length, 1);
+    assert.equal(secondBackrefs[0]?.id, 1);
 
+    assert.equal(isStaticBlock(footnotes), false);
     const lean = leanAst(out.ast);
-    assert.equal(lean.blocks.length, 1);
     assert.equal(lean.blocks[0]?.type, "prerendered");
   });
 
@@ -137,12 +159,14 @@ describe("markdown pipeline", () => {
     assert.equal(out.ast.blocks[2]?.type, "paragraph");
   });
 
-  it("stops OPS tabs at non-tab headings and supports inline code in tab titles", async () => {
+  it("stops OPS tabs at non-tab headings, supports inline code in tab titles, and assigns heading IDs inside tabs", async () => {
     const md = [
       "## [`C#`](#tab/cs)",
+      "### Install",
       "C# content",
       "",
       "## [Python](#tab/py)",
+      "### Install",
       "Python content",
       "",
       "## Next Section",
@@ -158,9 +182,20 @@ describe("markdown pipeline", () => {
           ["py", "Python"],
         ],
       );
+      const tab1Heading = out.ast.blocks[0].tabs[0]?.children[0];
+      const tab2Heading = out.ast.blocks[0].tabs[1]?.children[0];
+      assert.equal(tab1Heading?.type, "heading");
+      assert.equal(tab2Heading?.type, "heading");
+      assert.equal(tab1Heading.id, "install");
+      assert.equal(tab2Heading.id, "install-1");
     }
     assert.equal(out.ast.blocks[1]?.type, "heading");
     assert.equal(out.ast.blocks[2]?.type, "paragraph");
+    // Tab-internal headings stay out of the top-level outline.
+    assert.deepEqual(
+      out.flatOutline.map((n) => n.slug),
+      ["next-section"],
+    );
   });
 
   it("renders inline, display, and numbered (eqno) math to SVG HTML", async () => {

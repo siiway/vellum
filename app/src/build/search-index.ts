@@ -184,9 +184,10 @@ function splitBodyByHeadings(
         const rawHeading = m[2]!;
         const idMatch = rawHeading.match(/\s*\{[^}]*#([^\s}]+)[^}]*\}\s*$/);
         const title = rawHeading.replace(/\s*\{[^}]*\}\s*$/, "").trim();
-        // Match anchors.ts: explicit {#id} wins; otherwise slugify the heading
-        // text (keeping inline-code content, without backticks) and dedupe.
-        const plainTitle = title.replace(/`([^`]*)`/g, "$1");
+        // Match anchors.ts: explicit {#id} wins; otherwise slugify the plain
+        // heading text (unwrapping links/emphasis, dropping HTML tags & images,
+        // applying typographer dashes outside code spans) and dedupe.
+        const plainTitle = headingSlugText(title);
         const base = idMatch?.[1] ?? slugify(plainTitle);
         const count = slugCounts.get(base) ?? 0;
         const slug = count === 0 ? base : `${base}-${count}`;
@@ -199,6 +200,31 @@ function splitBodyByHeadings(
   }
   if (current.heading || current.body.trim()) out.push(current);
   return out;
+}
+
+// Extracts the same plain text from a heading that markdown-it (with
+// `typographer: true`) yields in `anchors.ts`: inline code spans keep their
+// literal characters, while prose outside code spans unwraps markdown links
+// and emphasis, strips images and HTML tags, and turns `--`/`---` into typographic
+// dashes (which `slugify` drops).
+function headingSlugText(heading: string): string {
+  return heading
+    .split(/(`[^`]*`)/)
+    .map((part, idx) => {
+      if (idx % 2 === 1) return part.slice(1, -1);
+      return part
+        .replace(/<script(?=[\s/>])[^>]*>[\s\S]*?(?:<\/script[^>]*>|$)/gi, "")
+        .replace(/<\/?[a-zA-Z][^>]*>/g, "")
+        .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+        .replace(/\*\*([^*]+)\*\*/g, "$1")
+        .replace(/(?<!\w)__([^_]+)__(?!\w)/g, "$1")
+        .replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, "$1")
+        .replace(/(?<!\w)_([^_]+)_(?!\w)/g, "$1")
+        .replace(/~~([^~]+)~~/g, "$1")
+        .replace(/---?/g, "\u2014");
+    })
+    .join("");
 }
 
 // Strip markdown formatting that's noisy in search excerpts while preserving

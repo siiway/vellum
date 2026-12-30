@@ -11,7 +11,7 @@ import { fillFromPage } from "./prerendered";
 import { preloadComponents } from "./reactComponents";
 import { loadRepoComponents } from "./repoComponents";
 import { componentNames } from "../shared/markdown";
-import { PAYLOAD_LINK_ID, payloadPath } from "../shared/paths";
+import { PAYLOAD_LINK_ID, isNotFoundPayloadPath, payloadPath } from "../shared/paths";
 import type { BootstrapPayload } from "../shared/types";
 
 async function fetchPayload(url: string): Promise<BootstrapPayload> {
@@ -67,7 +67,7 @@ async function start(): Promise<void> {
   // page's full payload instead, which needs nothing from the page, and
   // shows a component that doesn't load as failed. For a 404 page, fall back
   // to its 404 payload rather than requesting a non-existent page JSON.
-  const isNotFound = new URL(link.href, location.href).pathname.startsWith("/_vellum/404/");
+  const isNotFound = isNotFoundPayloadPath(new URL(link.href, location.href).pathname);
   const full =
     isNotFound && payload
       ? payload

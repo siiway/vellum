@@ -118,7 +118,10 @@ export async function buildSite({ fetch }: { fetch: boolean }): Promise<void> {
     repos[repo.slug] = await renderRepo(repo, opts);
   }
   await writeSiteFiles(opts, repos);
-  await writeState({ app: await appSha(), client: opts.assets.id, repos });
+  // Only stamp the git HEAD sha when the working tree is clean so a later
+  // clean `bun run update` never reuses pages built with local edits.
+  const app = (await isWorkingTreeClean()) ? await appSha() : null;
+  await writeState({ app, client: opts.assets.id, repos });
 }
 
 export interface UpdateResult {

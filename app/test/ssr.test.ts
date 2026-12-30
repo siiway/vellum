@@ -87,6 +87,8 @@ describe("SSR renderPage", () => {
     assert.ok(html.includes('hreflang="x-default"'));
     assert.ok(html.includes('href="#fn-1"'));
     assert.ok(html.includes('id="fn-1"'));
+    assert.ok(html.includes('href="#fnref-1"'));
+    assert.ok(html.includes("↩"));
     assert.ok(html.includes("Footnote body."));
     // UTC date stays June 15 regardless of the machine's local timezone.
     const expectedUtcDate = new Date("2026-06-15T23:55:00Z").toLocaleDateString("en", {

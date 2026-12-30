@@ -24,12 +24,34 @@ describe("buildSearchIndex", () => {
       "",
       "## Repeat",
       "Second.",
+      "",
+      "## See [the guide](./guide.md)",
+      "Link heading.",
+      "",
+      "## Using <Button> component",
+      "Html heading.",
+      "",
+      "## foo--bar",
+      "Dash heading.",
+      "",
+      "## Using `--flag` option",
+      "Code dash heading.",
     ].join("\n");
     const index = buildSearchIndex([{ url: "/en-US/demo/guide", path: "guide.md", raw }], "Demo");
     const doc = index.docs[0]!;
     assert.deepEqual(
       doc.sections.map((s) => s.slug),
-      ["guide", "custom-anchor", "config-v100", "repeat", "repeat-1"],
+      [
+        "guide",
+        "custom-anchor",
+        "config-v100",
+        "repeat",
+        "repeat-1",
+        "see-the-guide",
+        "using-component",
+        "foobar",
+        "using-flag-option",
+      ],
     );
   });
 

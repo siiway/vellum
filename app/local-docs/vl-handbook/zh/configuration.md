@@ -126,7 +126,8 @@ RepoConfig，外加几个可选的本地源用于手册和落地页。
 ## NavItem
 
 站点级别的顶部导航。当读者位于某个仓库内时，该仓库的 nav
-（来自 `vellum.json#nav` 或 VitePress 的 `themeConfig.nav`）优先于站点级。
+（来自 `vellum.json#nav`、按语言配置的 `vellum.json#locales[code].nav`
+或 VitePress 的 `themeConfig.nav`）优先于站点级。
 
 | 字段          | 必填 | 说明                                                                 |
 | ------------- | :--: | -------------------------------------------------------------------- |

@@ -64,9 +64,15 @@ interface Variant {
   packages: Listed[];
 }
 
-// License/notice text files only — skip code files like cytoscape's
+// License/notice text files only — allow versioned filenames like
+// `LICENSE-2.0.txt` while skipping code/data files like cytoscape's
 // `license-update.mjs`.
-const LICENSE_FILE = /^(licen[cs]e|copying|notice)([-._][^.]*)?(\.(txt|md|markdown|rst))?$/i;
+const LICENSE_FILE = /^(licen[cs]e|copying|notice)([-._].*)?$/i;
+const NON_LICENSE_EXT = /\.(?:[cm]?[jt]sx?|json|ya?ml|sh|py|rb|pl)$/i;
+
+function isLicenseFile(name: string): boolean {
+  return LICENSE_FILE.test(name) && !NON_LICENSE_EXT.test(name);
+}
 
 // Where a license text begins, and which license it is. The first match in a
 // file wins, so a preamble naming the license counts as the start.
@@ -182,7 +188,7 @@ async function bundled(): Promise<Package[]> {
       version: pkg.version as string,
       license: licenseOf(pkg),
       files: readdirSync(join(ROOT, dir))
-        .filter((f) => LICENSE_FILE.test(f))
+        .filter(isLicenseFile)
         .sort()
         .map((f) => `${dir}/${f}`),
     });

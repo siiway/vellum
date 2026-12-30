@@ -1057,9 +1057,10 @@ export function SearchPage() {
             if (s === slug) break;
             runningIdx += g.hits.length;
           }
+          const groupLabelId = `${suggestId}-group-${slug}`;
           return (
-            <section key={slug} className={styles.group}>
-              <div className={styles.groupHeader}>
+            <div key={slug} role="group" aria-labelledby={groupLabelId} className={styles.group}>
+              <div id={groupLabelId} role="presentation" className={styles.groupHeader}>
                 {group.logo && <Image src={group.logo} alt="" className={styles.groupLogo} />}
                 <Text className={styles.groupTitle}>{group.displayName}</Text>
                 <Caption1 className={styles.groupCount}>
@@ -1130,7 +1131,7 @@ export function SearchPage() {
                   </div>
                 );
               })}
-            </section>
+            </div>
           );
         })}
       </div>

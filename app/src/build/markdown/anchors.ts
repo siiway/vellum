@@ -31,39 +31,58 @@ export function applyAnchorsAndOutline(md: MarkdownIt, defaultSink?: OutlineSink
       (state.env as { outlineSink?: OutlineSink } | undefined)?.outlineSink ?? defaultSink;
     const slugCounts = new Map<string, number>();
     if (sink) sink.outline.length = 0;
-
-    for (let i = 0; i < state.tokens.length; i++) {
-      const token = state.tokens[i]!;
-      if (token.type !== "heading_open") continue;
-      const inline = state.tokens[i + 1];
-      if (!inline || inline.type !== "inline") continue;
-
-      const children = inline.children ?? [];
-      // Build both plain text and safe HTML directly from inline tokens (never
-      // via `md.renderer.renderInline` with `html: true`), so attribute syntax
-      // stripped by markdown-it-attrs never leaks and raw `<script>` / event
-      // handler HTML inside headings cannot bypass `dropScripts` via Outline.
-      const rendered = renderHeadingOutline(children);
-      const text = rendered.text || (rendered.sawScript ? "" : inline.content);
-      const html = rendered.html;
-
-      // Respect an explicit `{#custom-id}` set earlier by markdown-it-attrs.
-      const explicit = token.attrGet("id")?.trim();
-      const base = explicit || slugify(text);
-      const count = slugCounts.get(base) ?? 0;
-      const slug = count === 0 ? base : `${base}-${count}`;
-      slugCounts.set(base, count + 1);
-      token.attrSet("id", slug);
-
-      if (sink) {
-        const depth = parseInt(token.tag.slice(1), 10);
-        sink.outline.push({ depth, text, html, slug });
-      }
-      // We don't inject a # anchor here - the React heading renderer adds a Fluent <Link>
-      // so it can take part in the SPA's click interception and theme tokens.
-    }
+    assignHeadingAnchors(state.tokens, slugCounts, sink);
     return false;
   });
+}
+
+type BlockToken = ReturnType<MarkdownIt["parse"]>[number];
+
+// Assign unique `id` attributes to every heading, recursing into `ops_tabs`
+// panes (sharing `slugCounts` for uniqueness, without adding tab-internal
+// headings to the top-level page outline).
+function assignHeadingAnchors(
+  tokens: BlockToken[],
+  slugCounts: Map<string, number>,
+  sink?: OutlineSink,
+): void {
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    if (token.type === "ops_tabs") {
+      const tabs = (token.meta as { tabs?: Array<{ innerTokens: BlockToken[] }> } | null)?.tabs;
+      if (tabs) {
+        for (const tab of tabs) assignHeadingAnchors(tab.innerTokens, slugCounts, undefined);
+      }
+      continue;
+    }
+    if (token.type !== "heading_open") continue;
+    const inline = tokens[i + 1];
+    if (!inline || inline.type !== "inline") continue;
+
+    const children = inline.children ?? [];
+    // Build both plain text and safe HTML directly from inline tokens (never
+    // via `md.renderer.renderInline` with `html: true`), so attribute syntax
+    // stripped by markdown-it-attrs never leaks and raw `<script>` / event
+    // handler HTML inside headings cannot bypass `dropScripts` via Outline.
+    const rendered = renderHeadingOutline(children);
+    const text = rendered.text || (rendered.sawScript ? "" : inline.content);
+    const html = rendered.html;
+
+    // Respect an explicit `{#custom-id}` set earlier by markdown-it-attrs.
+    const explicit = token.attrGet("id")?.trim();
+    const base = explicit || slugify(text);
+    const count = slugCounts.get(base) ?? 0;
+    const slug = count === 0 ? base : `${base}-${count}`;
+    slugCounts.set(base, count + 1);
+    token.attrSet("id", slug);
+
+    if (sink) {
+      const depth = parseInt(token.tag.slice(1), 10);
+      sink.outline.push({ depth, text, html, slug });
+    }
+    // We don't inject a # anchor here - the React heading renderer adds a Fluent <Link>
+    // so it can take part in the SPA's click interception and theme tokens.
+  }
 }
 
 // Group flat outline into a nested tree by depth (h2 -> h3 -> ...).

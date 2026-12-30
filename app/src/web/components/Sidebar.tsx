@@ -203,11 +203,12 @@ function GroupSection({
 }) {
   const collapsible = group.collapsed !== undefined && !!group.text;
   const containsActive = hasActiveItem(group.items, currentUrl);
-  const [open, setOpen] = useState(!group.collapsed || containsActive);
-
-  useEffect(() => {
-    if (containsActive) setOpen(true);
-  }, [containsActive]);
+  const [toggled, setToggled] = useState<{ open: boolean; url: string } | null>(null);
+  const open =
+    toggled && (toggled.url === currentUrl || !containsActive)
+      ? toggled.open
+      : !group.collapsed || containsActive;
+  const toggle = () => setToggled({ open: !open, url: currentUrl });
 
   return (
     <section className={styles.group}>
@@ -221,7 +222,7 @@ function GroupSection({
               isFirst && styles.groupFirst,
             )}
             aria-expanded={open}
-            onClick={() => setOpen((o) => !o)}
+            onClick={toggle}
           >
             <span>{group.text}</span>
             {open ? <ChevronDown12Regular /> : <ChevronRight12Regular />}
@@ -261,11 +262,12 @@ function Item({
   const collapsible = hasChildren && item.collapsed !== undefined;
   const selfActive = !!item.link && pathEq(item.link, currentUrl);
   const containsActive = selfActive || (item.items ? hasActiveItem(item.items, currentUrl) : false);
-  const [open, setOpen] = useState(!item.collapsed || containsActive);
-
-  useEffect(() => {
-    if (containsActive) setOpen(true);
-  }, [containsActive]);
+  const [toggled, setToggled] = useState<{ open: boolean; url: string } | null>(null);
+  const open =
+    toggled && (toggled.url === currentUrl || !containsActive)
+      ? toggled.open
+      : !item.collapsed || containsActive;
+  const toggle = () => setToggled({ open: !open, url: currentUrl });
 
   if (hasChildren) {
     return (
@@ -285,7 +287,7 @@ function Item({
               type="button"
               className={mergeClasses(styles.branch, styles.groupToggle)}
               aria-expanded={open}
-              onClick={() => setOpen((o) => !o)}
+              onClick={toggle}
             >
               <span>{item.text}</span>
               {open ? <ChevronDown12Regular /> : <ChevronRight12Regular />}
@@ -299,7 +301,7 @@ function Item({
               className={styles.branchChevron}
               aria-expanded={open}
               aria-label={open ? t("ui.sidebar.collapse") : t("ui.sidebar.expand")}
-              onClick={() => setOpen((o) => !o)}
+              onClick={toggle}
             >
               {open ? <ChevronDown12Regular /> : <ChevronRight12Regular />}
             </button>

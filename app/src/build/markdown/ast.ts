@@ -392,10 +392,41 @@ function parseBlocks(
     }
 
     if (tok.type === "paragraph_open") {
-      const inline = tokens[i + 1]!;
-      const children = inline.children ? inlinesFromTokens(inline.children, opts) : [];
+      const closeIdx = findMatchingClose(tokens, i, "paragraph_open", "paragraph_close", end);
+      const children: Inline[] = [];
+      for (let k = i + 1; k < closeIdx; k++) {
+        const sub = tokens[k]!;
+        if (sub.type === "inline" && sub.children) {
+          children.push(...inlinesFromTokens(sub.children, opts));
+        } else if (sub.type === "footnote_anchor") {
+          const m = (sub.meta ?? {}) as { id?: number; subId?: number };
+          children.push({
+            type: "footnoteBackref",
+            id: m.id ?? 0,
+            subId: m.subId ?? 0,
+          });
+        }
+      }
       blocks.push({ type: "paragraph", children });
-      i += 3;
+      i = closeIdx + 1;
+      continue;
+    }
+
+    // Standalone block-level footnote back-references emitted by
+    // markdown-it-footnote when a footnote ends with a non-paragraph block
+    // (such as a code fence or list).
+    if (tok.type === "footnote_anchor") {
+      const backrefs: Inline[] = [];
+      while (i < end && tokens[i]!.type === "footnote_anchor") {
+        const m = (tokens[i]!.meta ?? {}) as { id?: number; subId?: number };
+        backrefs.push({
+          type: "footnoteBackref",
+          id: m.id ?? 0,
+          subId: m.subId ?? 0,
+        });
+        i++;
+      }
+      blocks.push({ type: "paragraph", children: backrefs });
       continue;
     }
 

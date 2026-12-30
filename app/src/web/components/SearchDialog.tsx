@@ -28,7 +28,7 @@ import {
   Globe24Regular,
   ChevronRight20Regular,
 } from "@fluentui/react-icons";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { makeStyles } from "../css";
 import { useVellum } from "../context";
 import { isComposing } from "../keys";
@@ -319,6 +319,7 @@ export interface SearchDialogProps {
 
 export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
   const styles = useStyles();
+  const listboxId = useId();
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [loading, setLoading] = useState(false);
@@ -459,6 +460,13 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
                 value={q}
                 onChange={(_, d) => setQ(d.value)}
                 onKeyDown={onKeyDown}
+                role="combobox"
+                aria-expanded={grouped.length > 0}
+                aria-controls={grouped.length > 0 ? listboxId : undefined}
+                aria-activedescendant={
+                  flat.length > 0 ? `${listboxId}-opt-${activeIdx}` : undefined
+                }
+                aria-autocomplete="list"
                 aria-label={t("ui.search")}
                 autoComplete="off"
                 spellCheck={false}
@@ -551,23 +559,36 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
               )}
 
               {grouped.length > 0 && (
-                <div role="listbox" aria-label={t("ui.search")}>
-                  {grouped.map(([repo, items]) => {
+                <div id={listboxId} role="listbox" aria-label={t("ui.search")}>
+                  {grouped.map(([repo, items], groupIndex) => {
                     let runningIdx = 0;
                     // Find this group's starting index by summing earlier groups' sizes.
                     for (const [r, list] of grouped) {
                       if (r === repo) break;
                       runningIdx += list.length;
                     }
+                    const groupLabelId = `${listboxId}-group-${groupIndex}`;
                     return (
-                      <div key={repo} className={styles.group}>
-                        <Caption1 className={styles.groupHeader}>{repo}</Caption1>
+                      <div
+                        key={repo}
+                        role="group"
+                        aria-labelledby={groupLabelId}
+                        className={styles.group}
+                      >
+                        <Caption1
+                          id={groupLabelId}
+                          role="presentation"
+                          className={styles.groupHeader}
+                        >
+                          {repo}
+                        </Caption1>
                         {items.map((h, j) => {
                           const idx = runningIdx + j;
                           const isActive = idx === activeIdx;
                           return (
                             <div
                               key={h.url}
+                              id={`${listboxId}-opt-${idx}`}
                               className={mergeClasses(styles.hit, isActive && styles.hitActive)}
                               data-hit-index={idx}
                               onMouseEnter={() => setActiveIdx(idx)}

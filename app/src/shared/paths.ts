@@ -74,10 +74,16 @@ function pageFile(pathname: string): string {
   return pathname.replace(/^\/+|\/+$/g, "") || "index";
 }
 
+const NOT_FOUND_PREFIX = "/_vellum/404/";
+
 // The payload the client hydrates the 404 page from in one locale. It has a
 // path of its own because the page is served at every URL without a page.
 export function notFoundPayloadPath(localeCode: string): string {
-  return `/_vellum/404/${encodeURIComponent(localeCode)}.json`;
+  return `${NOT_FOUND_PREFIX}${encodeURIComponent(localeCode)}.json`;
+}
+
+export function isNotFoundPayloadPath(pathname: string): boolean {
+  return pathname.startsWith(NOT_FOUND_PREFIX);
 }
 
 // The id of the link in a page's head to the payload the client hydrates the

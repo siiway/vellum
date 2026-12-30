@@ -129,8 +129,9 @@ when `source` is `"github"` (or omitted).
 
 ## NavItem
 
-The site-level top nav. Per-repo navs (from `vellum.json#nav` or VitePress
-`themeConfig.nav`) take precedence when a reader is inside that repo.
+The site-level top nav. Per-repo navs (from `vellum.json#nav`, per-locale
+`vellum.json#locales[code].nav`, or VitePress `themeConfig.nav`) take
+precedence when a reader is inside that repo.
 
 | Field         | Required | Notes                                                                           |
 | ------------- | :------: | ------------------------------------------------------------------------------- |

@@ -211,7 +211,7 @@ export function Layout() {
         <HomeLayout />
       ) : (
         <div className={`${styles.grid} vellum-grid`}>
-          <Sidebar groups={sidebar} />
+          <Sidebar key={data.route.repoSlug ?? ""} groups={sidebar} />
           <main className={styles.main}>
             <article className={styles.article}>
               <FallbackNotice />
@@ -278,7 +278,9 @@ export function Layout() {
                 {hasSidebar && <Divider className={styles.mobileNavDivider} />}
               </>
             )}
-            {hasSidebar && <Sidebar groups={sidebar} variant="mobile" />}
+            {hasSidebar && (
+              <Sidebar key={data.route.repoSlug ?? ""} groups={sidebar} variant="mobile" />
+            )}
           </DrawerBody>
         </Drawer>
       )}
