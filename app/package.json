@@ -2,6 +2,7 @@
   "name": "vellum",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "A Microsoft Open Publishing System-style multi-repo docs platform, pre-rendered to a static site on Cloudflare Workers, with full VitePress markdown support and a FluentUI v9 shell.",
   "scripts": {

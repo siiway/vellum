@@ -176,5 +176,5 @@ Workers static assets • Vite • Bun.
 
 ## License
 
-GNU General Public License 3.0. See [LICENSE](./LICENSE). Third-party
+Apache License 2.0. See [LICENSE](./LICENSE). Third-party
 licenses are listed in [NOTICE.md](./NOTICE.md).
