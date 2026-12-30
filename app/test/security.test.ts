@@ -264,7 +264,7 @@ describe("SVG sanitizer", () => {
   it("strips active elements, event handlers, external <use>, style mXSS, @import, and unsafe links from SVGs", () => {
     const evil = [
       '<svg viewBox="0 0 24 24" onload="alert(1)">',
-      '<style>@import url("https://evil.example/a.css"); #a > .b { fill: red; } &lt;script&gt;alert(1)&lt;/script&gt; &lt;img src=x onerror=alert(1)&gt;</style>',
+      '<style>@import url("https://evil.example/a.css"); @im@import;port url("https://evil.example/nested.css"); @\\69mport url("data:text/css;base64,Ym9keXt9"); #a > .b { fill: red; } &lt;script&gt;alert(1)&lt;/script&gt; &lt;img src=x onerror=alert(1)&gt;</style>',
       "<style><![CDATA[<img src=x onerror=alert(2)>]]></style>",
       "<script>alert(1)</script>",
       '<set attributeName="href" to="javascript:alert(1)" />',

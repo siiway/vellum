@@ -87,12 +87,11 @@ function serializeNode(node: DomNode, opts: SanitizeSvgOptions): string {
 
   if (lower === "style") {
     if (!opts.allowStyle) return "";
-    const css = (node.children ?? [])
+    const rawCss = (node.children ?? [])
       .filter((c) => c.type === "text")
       .map((c) => c.data ?? "")
-      .join("")
-      // Strip CSS @import rules so external SVGs cannot load remote stylesheets.
-      .replace(/@import\b[^;]*(?:;|$)/gi, "")
+      .join("");
+    const css = stripCssImports(rawCss)
       // Escape every `<` as a CSS escape (`\3c `) so entity/CDATA-decoded
       // markup (`&lt;script&gt;`, `&lt;img&gt;`, `</style>`) can never be
       // parsed as tags inside SVG foreign-content DATA state, while preserving
@@ -134,6 +133,65 @@ function serializeAttrs(tagLower: string, attribs: Record<string, string>): stri
     out += ` ${name}="${escapeAttr(value)}"`;
   }
   return out;
+}
+
+function decodeCssIdent(raw: string): string {
+  return raw.replace(/\\(?:([0-9a-fA-F]{1,6})[ \t\r\n\f]?|([^\n\r\f]))/g, (_, hex, ch) => {
+    if (ch !== undefined) return ch;
+    const cp = Number.parseInt(hex, 16);
+    return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+  });
+}
+
+// Strips CSS `@import` at-rules (including CSS backslash-escaped keywords like
+// `@\69mport`, quoted strings containing `;`, and nested reassembly like
+// `@im@import;port`), looping until fixed point.
+function stripCssImports(css: string): string {
+  const atIdentRe = /@((?:[a-zA-Z_-]|\\[0-9a-fA-F]{1,6}[ \t\r\n\f]?|\\[^\n\r\f])+)/g;
+  let current = css;
+  for (;;) {
+    let out = "";
+    let last = 0;
+    atIdentRe.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = atIdentRe.exec(current)) !== null) {
+      if (decodeCssIdent(m[1]!).toLowerCase() !== "import") continue;
+      out += current.slice(last, m.index);
+      // Advance past the `@import` statement, respecting quoted strings and comments.
+      let i = m.index + m[0].length;
+      let quote: '"' | "'" | null = null;
+      while (i < current.length) {
+        const ch = current[i]!;
+        if (quote) {
+          if (ch === "\\") i += 2;
+          else {
+            if (ch === quote) quote = null;
+            i++;
+          }
+          continue;
+        }
+        if (ch === '"' || ch === "'") {
+          quote = ch;
+          i++;
+        } else if (ch === "/" && current[i + 1] === "*") {
+          const endComment = current.indexOf("*/", i + 2);
+          i = endComment < 0 ? current.length : endComment + 2;
+        } else if (ch === ";") {
+          i++;
+          break;
+        } else if (ch === "}") {
+          break;
+        } else {
+          i++;
+        }
+      }
+      last = i;
+      atIdentRe.lastIndex = i;
+    }
+    out += current.slice(last);
+    if (out === current) return out;
+    current = out;
+  }
 }
 
 function escapeText(s: string): string {
