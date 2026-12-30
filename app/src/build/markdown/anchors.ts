@@ -39,17 +39,13 @@ export function applyAnchorsAndOutline(md: MarkdownIt, defaultSink?: OutlineSink
       if (!inline || inline.type !== "inline") continue;
 
       const children = inline.children ?? [];
-      // Build plain text from inline children (rather than raw `inline.content`)
-      // so attribute syntax like `{#custom-id}` already stripped by
-      // markdown-it-attrs never leaks into the outline text or page title.
-      const text =
-        children
-          .map((c) => (c.type === "text" || c.type === "code_inline" ? c.content : ""))
-          .join("")
-          .trim() || inline.content;
-      // Render the inline children to HTML so the outline preserves `<code>`,
-      // emphasis, links etc. — matches what the heading actually looks like.
-      const html = md.renderer.renderInline(children, md.options, {});
+      // Build both plain text and safe HTML directly from inline tokens (never
+      // via `md.renderer.renderInline` with `html: true`), so attribute syntax
+      // stripped by markdown-it-attrs never leaks and raw `<script>` / event
+      // handler HTML inside headings cannot bypass `dropScripts` via Outline.
+      const rendered = renderHeadingOutline(children);
+      const text = rendered.text || (rendered.sawScript ? "" : inline.content);
+      const html = rendered.html;
 
       // Respect an explicit `{#custom-id}` set earlier by markdown-it-attrs.
       const explicit = token.attrGet("id")?.trim();
@@ -84,4 +80,87 @@ export function nestOutline(flat: OutlineNode[]): OutlineNode[] {
     stack.push(fresh);
   }
   return root.children ?? [];
+}
+
+type InlineToken = NonNullable<ReturnType<MarkdownIt["parse"]>[number]["children"]>[number];
+
+const SAFE_OUTLINE_HTML_TAG = /^<\/?(?:sub|sup|kbd|mark|abbr)\s*>$/i;
+
+function renderHeadingOutline(children: InlineToken[]): {
+  text: string;
+  html: string;
+  sawScript: boolean;
+} {
+  let text = "";
+  let html = "";
+  let sawScript = false;
+  for (let k = 0; k < children.length; k++) {
+    const c = children[k]!;
+    if (c.type === "html_inline") {
+      if (/^<script(?=[\s/>])/i.test(c.content)) {
+        sawScript = true;
+        while (
+          k + 1 < children.length &&
+          !(
+            children[k + 1]!.type === "html_inline" &&
+            /^<\/script(?:[\s/>][^>]*)?>$/i.test(children[k + 1]!.content)
+          )
+        ) {
+          k++;
+        }
+        k++;
+        continue;
+      }
+      if (SAFE_OUTLINE_HTML_TAG.test(c.content.trim())) {
+        html += c.content.trim();
+      }
+      continue;
+    }
+    switch (c.type) {
+      case "text":
+        text += c.content;
+        html += escapeHtml(c.content);
+        break;
+      case "code_inline":
+        text += c.content;
+        html += `<code>${escapeHtml(c.content)}</code>`;
+        break;
+      case "softbreak":
+      case "hardbreak":
+        text += " ";
+        html += " ";
+        break;
+      case "em_open":
+        html += "<em>";
+        break;
+      case "em_close":
+        html += "</em>";
+        break;
+      case "strong_open":
+        html += "<strong>";
+        break;
+      case "strong_close":
+        html += "</strong>";
+        break;
+      case "s_open":
+        html += "<s>";
+        break;
+      case "s_close":
+        html += "</s>";
+        break;
+      case "math_inline":
+        text += c.content;
+        html += `<code>${escapeHtml(c.content)}</code>`;
+        break;
+      default:
+        // Links are unwrapped (Outline wraps each item in `<a href="#slug">`);
+        // other non-text tokens are omitted from the outline label.
+        break;
+    }
+  }
+  return { text: text.trim(), html: html.trim(), sawScript };
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }

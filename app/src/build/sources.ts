@@ -144,20 +144,24 @@ function remoteUrl(repo: RepoConfig): string {
 // Credentials for github.com passed via GIT_CONFIG_* environment variables
 // (supported since git 2.31), never CLI `-c` args or remote URLs, so the
 // token cannot appear in process listings (`/proc/<pid>/cmdline`), clone
-// configs, or execFile error messages. The empty entry first clears any
-// header git already has (e.g. actions/checkout's token).
-function authEnv(): Record<string, string> {
+// configs, or execFile error messages. Appends after any pre-existing
+// GIT_CONFIG_* entries (so CI/operator security settings such as
+// `protocol.file.allow` or `core.fsmonitor` are never clobbered), clearing any
+// earlier extraheader before optionally setting the token.
+export function authEnv(baseEnv: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const key = "http.https://github.com/.extraheader";
-  const token = process.env.VELLUM_GITHUB_TOKEN;
+  const token = baseEnv.VELLUM_GITHUB_TOKEN;
+  const parsed = Number.parseInt(baseEnv.GIT_CONFIG_COUNT ?? "", 10);
+  const start = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
   const env: Record<string, string> = {
-    GIT_CONFIG_COUNT: token ? "2" : "1",
-    GIT_CONFIG_KEY_0: key,
-    GIT_CONFIG_VALUE_0: "",
+    GIT_CONFIG_COUNT: String(start + (token ? 2 : 1)),
+    [`GIT_CONFIG_KEY_${start}`]: key,
+    [`GIT_CONFIG_VALUE_${start}`]: "",
   };
   if (token) {
     const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
-    env.GIT_CONFIG_KEY_1 = key;
-    env.GIT_CONFIG_VALUE_1 = `AUTHORIZATION: basic ${basic}`;
+    env[`GIT_CONFIG_KEY_${start + 1}`] = key;
+    env[`GIT_CONFIG_VALUE_${start + 1}`] = `AUTHORIZATION: basic ${basic}`;
   }
   return env;
 }
@@ -186,7 +190,7 @@ function git(args: string[], cwd = tmpdir(), withAuth = true): Promise<string> {
 export async function syncRepo(repo: RepoConfig): Promise<void> {
   if (!isGitHub(repo)) return;
   const dir = repoDir(repo);
-  const ref = repoRef(repo, defaultVersion(repo));
+  const ref = safeGitRef(repo, repoRef(repo, defaultVersion(repo)));
   if (await hasClone(repo)) {
     await git(["fetch", "--quiet", "--filter=blob:none", "origin", ref], dir);
     await git(["reset", "--quiet", "--hard", "FETCH_HEAD"], dir);
@@ -199,10 +203,18 @@ export async function syncRepo(repo: RepoConfig): Promise<void> {
       "--single-branch",
       "--branch",
       ref,
+      "--",
       remoteUrl(repo),
       dir,
     ]);
   }
+}
+
+function safeGitRef(repo: RepoConfig, ref: string): string {
+  if (!ref || ref.startsWith("-")) {
+    throw new Error(`Repo "${repo.slug}" has an invalid git ref ${JSON.stringify(ref)}`);
+  }
+  return ref;
 }
 
 // Whether the repo's directory holds a clone git can use, of the repository
@@ -233,9 +245,9 @@ export async function headSha(repo: RepoConfig): Promise<string> {
 // tag that's its peeled `^{}` entry: the tag's own object id never equals
 // the commit `headSha` reports.
 export async function remoteSha(repo: RepoConfig): Promise<string> {
-  const ref = repoRef(repo, defaultVersion(repo));
+  const ref = safeGitRef(repo, repoRef(repo, defaultVersion(repo)));
   const names = [`refs/heads/${ref}`, `refs/tags/${ref}^{}`, `refs/tags/${ref}`];
-  const out = await git(["ls-remote", remoteUrl(repo), ...names]);
+  const out = await git(["ls-remote", "--", remoteUrl(repo), ...names]);
   const refs = new Map<string, string>();
   for (const line of out.split(/\r?\n/)) {
     const [sha, name] = line.split(/\s+/);

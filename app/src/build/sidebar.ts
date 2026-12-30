@@ -18,6 +18,8 @@ import type {
 } from "../shared/types";
 import { localeSourcePrefix, sourceLocale } from "../shared/types";
 import { t } from "../shared/i18n";
+import { isSafeHref } from "../shared/url";
+import { sanitizeSvg } from "./sanitize-svg";
 import { fetchFirstSourceFile, readSourceFile, listSourceFiles, docsRootPrefix } from "./sources";
 import { memo } from "./memo";
 import { isPagePath } from "./routes";
@@ -244,12 +246,28 @@ function toNavItems(value: unknown): NavItem[] {
 
 function toSocialLinks(value: unknown): SocialLink[] {
   if (!Array.isArray(value)) return [];
-  return value.filter(
+  const raw = value.filter(
     (v): v is SocialLink =>
       isRecord(v) &&
       typeof v.link === "string" &&
       (typeof v.icon === "string" || (isRecord(v.icon) && typeof v.icon.svg === "string")),
   );
+  return sanitizeSocialLinks(raw);
+}
+
+function sanitizeSocialLinks(links: SocialLink[]): SocialLink[] {
+  const out: SocialLink[] = [];
+  for (const item of links) {
+    if (!isSafeHref(item.link)) continue;
+    if (typeof item.icon === "object") {
+      const svg = sanitizeSvg(item.icon.svg, { allowForeignObject: false });
+      if (!svg) continue;
+      out.push({ ...item, icon: { svg } });
+    } else {
+      out.push(item);
+    }
+  }
+  return out;
 }
 
 async function buildFromTree(
@@ -400,6 +418,7 @@ function pickNativeLocale(
 }
 
 function rewriteRepoHref(href: string, repoSlug: string, resolved: LocaleResolution): string {
+  if (!isSafeHref(href)) return "";
   if (/^[a-z][a-z\d+.-]*:/i.test(href) || href.startsWith("//") || href.startsWith("#")) {
     return href;
   }
@@ -426,9 +445,10 @@ function localize(
   const rewrite = (href: string) => rewriteRepoHref(href, repoSlug, resolved);
 
   function mapItem(item: SidebarItem): SidebarItem {
+    const link = item.link ? rewrite(item.link) || undefined : undefined;
     return {
       text: item.text,
-      link: item.link ? rewrite(item.link) : undefined,
+      link,
       collapsed: item.collapsed,
       items: item.items ? item.items.map(mapItem) : undefined,
     };
@@ -513,10 +533,9 @@ async function buildRepoSocialLinks(repo: RepoConfig): Promise<SocialLink[] | nu
   const nativeText = await readSourceFile(repo, `${docsRootPrefix(repo.docsRoot)}vellum.json`);
   if (nativeText) {
     try {
-      const data = JSON.parse(nativeText) as { socialLinks?: SocialLink[] };
-      if (Array.isArray(data.socialLinks) && data.socialLinks.length) {
-        return data.socialLinks;
-      }
+      const data = JSON.parse(nativeText) as { socialLinks?: unknown };
+      const links = toSocialLinks(data.socialLinks);
+      if (links.length) return links;
     } catch {
       // Fall through to VitePress.
     }
@@ -537,9 +556,10 @@ function localizeNav(items: NavItem[], repoSlug: string, resolved: LocaleResolut
   const rewrite = (href: string) => rewriteRepoHref(href, repoSlug, resolved);
 
   function mapItem(item: NavItem): NavItem {
+    const link = item.link ? rewrite(item.link) || undefined : undefined;
     return {
       text: item.text,
-      link: item.link ? rewrite(item.link) : undefined,
+      link,
       activeMatch: item.activeMatch,
       items: item.items ? item.items.map(mapItem) : undefined,
     };

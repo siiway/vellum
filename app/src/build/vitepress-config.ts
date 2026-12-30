@@ -11,6 +11,7 @@
 
 import { parse } from "@babel/parser";
 import type * as t from "@babel/types";
+import { isUnsafePropKey } from "../shared/url";
 
 /** A value that can't be worked out without running the code. */
 const UNKNOWN = Symbol("unknown");
@@ -88,12 +89,16 @@ class Evaluator {
         for (const prop of node.properties) {
           if (prop.type === "SpreadElement") {
             const v = this.eval(prop.argument, scope);
-            if (isRecord(v)) Object.assign(out, v);
+            if (isRecord(v)) {
+              for (const [k, val] of Object.entries(v)) {
+                if (!isUnsafePropKey(k)) out[k] = val;
+              }
+            }
             continue;
           }
           if (prop.type !== "ObjectProperty") continue;
           const key = this.key(prop, scope);
-          if (key === UNKNOWN) continue;
+          if (key === UNKNOWN || isUnsafePropKey(key)) continue;
           const v = this.eval(prop.value, scope);
           if (v !== UNKNOWN) out[key] = v;
         }
@@ -273,11 +278,14 @@ export function themeConfigField(
   field: string,
 ): unknown {
   const locales = config.locales;
-  const locale = isRecord(locales) ? locales[localeKey] : undefined;
+  const locale =
+    isRecord(locales) && Object.hasOwn(locales, localeKey) ? locales[localeKey] : undefined;
   const localized = isRecord(locale) ? locale.themeConfig : undefined;
-  if (isRecord(localized) && localized[field] !== undefined) return localized[field];
+  if (isRecord(localized) && Object.hasOwn(localized, field) && localized[field] !== undefined) {
+    return localized[field];
+  }
   const shared = config.themeConfig;
-  return isRecord(shared) ? shared[field] : undefined;
+  return isRecord(shared) && Object.hasOwn(shared, field) ? shared[field] : undefined;
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

@@ -17,6 +17,7 @@ import type {
 } from "../shared/types";
 import { localeSourcePrefix } from "../shared/types";
 import { canonicalHref } from "../shared/paths";
+import { isSafeHref } from "../shared/url";
 import { componentNames, type Block } from "../shared/markdown";
 import { docsRootPrefix, fetchFirstSourceFile, readSourceFile, lastCommit } from "./sources";
 import { normalizeInternal, renderMarkdown, splitHref } from "./markdown/index";
@@ -154,7 +155,7 @@ export async function buildPagePayload(
 
   // Frontmatter often carries page links (VitePress `hero.actions[].link`, `features[].link`,
   // and MSLearnHome section items) that haven't gone through the markdown link rewriter.
-  rewriteFrontmatterLinks(rendered.frontmatter, site, route.localeCode, linkContext);
+  rewriteFrontmatterLinks(rendered.frontmatter, site, route, linkContext);
 
   const [[sidebar, repoNav, repoComponents, repoSocialFromSource], lastUpdated] = await Promise.all(
     [chromeP, lastUpdatedP],
@@ -262,21 +263,23 @@ function titleFromPath(p: string): string {
 function xrefResolver(xrefMap: XrefMap | null) {
   if (!xrefMap) return undefined;
   return (uid: string) => {
-    const hit = xrefMap.byUid[uid];
+    const hit = Object.hasOwn(xrefMap.byUid, uid) ? xrefMap.byUid[uid] : undefined;
     return hit ? { href: hit.href, name: hit.name } : null;
   };
 }
 
 // Walks frontmatter and rewrites any `link` property under hero.actions[],
 // features[] (HomeLayout), and getStarted/products/roles/resources items[]
-// (MSLearnHome). Mutates in place. External / hash / xref links pass through.
+// (MSLearnHome). Mutates in place. External / hash / xref links pass through
+// when their URL scheme is safe.
 function rewriteFrontmatterLinks(
   front: Record<string, unknown>,
   site: VellumConfig,
-  localeCode: string,
+  route: RepoRoute,
   ctx: LinkContext,
 ): void {
-  const rewriteList = (list: unknown) => {
+  const isHomepage = route.repoSlug === site.site.homepageRepo;
+  const rewriteList = (list: unknown, allowSiteLevel: boolean) => {
     if (!Array.isArray(list)) return;
     for (const entry of list) {
       if (
@@ -287,36 +290,41 @@ function rewriteFrontmatterLinks(
         (entry as { link: string }).link = resolveFrontmatterLink(
           (entry as { link: string }).link,
           site,
-          localeCode,
+          route.localeCode,
           ctx,
+          allowSiteLevel,
         );
       }
     }
   };
   const hero = front.hero as { actions?: unknown } | undefined;
-  rewriteList(hero?.actions);
-  rewriteList(front.features);
+  rewriteList(hero?.actions, isHomepage);
+  rewriteList(front.features, isHomepage);
   for (const key of ["getStarted", "products", "roles", "resources"] as const) {
     const section = front[key] as { items?: unknown } | undefined;
-    rewriteList(section?.items);
+    rewriteList(section?.items, true);
   }
 }
 
-// Site-level links (targeting another configured repo slug, `/search`, or
-// `/languages`, with or without a locale prefix — e.g. `/prism/` or `/zh/prism/`
-// on the landing page) canonicalize via `canonicalHref`; repo-local links
-// (e.g. `/getting-started`, `/zh/getting-started`, `./guide`) resolve against
-// the current repo via `normalizeInternal`.
-function resolveFrontmatterLink(
+// Resolves a frontmatter `link`. Unsafe schemes (`javascript:`, `data:`,
+// `vbscript:`, including control-char obfuscation) are cleared to `""`.
+// When `allowSiteLevel` is true (homepage repo or `ms-learn` landing grids),
+// site-level links (`/`, `/zh/`, `/prism/`, `/search`, `/languages`, with or
+// without `.md` / `/index`) canonicalize via `canonicalHref`; repo-local links
+// resolve against the current repo via `normalizeInternal`.
+export function resolveFrontmatterLink(
   link: string,
   site: VellumConfig,
   localeCode: string,
   ctx: LinkContext,
+  allowSiteLevel = false,
 ): string {
+  if (!isSafeHref(link)) return "";
   if (/^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(link)) return link;
-  if (link.startsWith("/")) {
-    const [path] = splitHref(link);
-    const parts = path.split("/").filter(Boolean);
+  if (allowSiteLevel && link.startsWith("/")) {
+    const [rawPath, suffix] = splitHref(link);
+    const cleanPath = rawPath.replace(/\.md$/i, "").replace(/(^|\/)index$/i, "$1") || "/";
+    const parts = cleanPath.split("/").filter(Boolean);
     const slugs = new Set(site.repos.map((r) => r.slug));
     const locales = site.site.locales;
     const rest = [...parts];
@@ -328,8 +336,8 @@ function resolveFrontmatterLink(
       rest.shift();
     }
     const target = rest[0];
-    if (target && (slugs.has(target) || target === "search" || target === "languages")) {
-      return canonicalHref(link, site, localeCode);
+    if (!target || slugs.has(target) || target === "search" || target === "languages") {
+      return canonicalHref(`${cleanPath}${suffix}`, site, localeCode);
     }
   }
   return normalizeInternal(link, ctx);
@@ -405,6 +413,7 @@ async function resolveCodeInclude(
 // when the result escapes the repo root (defence against `../../../etc/passwd`
 // style traversal in author-controlled INCLUDE paths).
 function resolveRelativePath(baseDir: string, relPath: string): string | null {
+  if (relPath.includes("\\") || /^[a-zA-Z]:/.test(relPath)) return null;
   const parts = `${baseDir}/${relPath}`.split("/").filter((p) => p && p !== ".");
   const out: string[] = [];
   for (const p of parts) {

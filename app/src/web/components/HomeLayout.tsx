@@ -9,6 +9,7 @@ import { useVellum } from "../context";
 import { MarkdownAst } from "./MarkdownAst";
 import { FallbackNotice } from "./FallbackNotice";
 import { canonicalLocaleCode } from "../../shared/types";
+import { isSafeHref } from "../../shared/url";
 
 type Theme = "brand" | "alt" | "sponsor";
 interface HeroAction {
@@ -297,12 +298,13 @@ export function HomeLayout() {
           {hero.actions && hero.actions.length > 0 && (
             <div className={styles.heroActions}>
               {hero.actions.map((action, i) => {
-                const isExternal = /^[a-z]+:\/\//i.test(action.link);
+                const href = action.link && isSafeHref(action.link) ? action.link : undefined;
+                const isExternal = !!href && /^[a-z]+:\/\//i.test(href);
                 return (
                   <Button
                     key={i}
                     as="a"
-                    href={action.link}
+                    href={href}
                     appearance={
                       action.theme === "brand"
                         ? "primary"
@@ -360,7 +362,7 @@ export function HomeLayout() {
                     dangerouslySetInnerHTML={{ __html: feat.details }}
                   />
                 )}
-                {feat.link && (
+                {feat.link && isSafeHref(feat.link) && (
                   <Button
                     as="a"
                     href={feat.link}

@@ -608,6 +608,7 @@ async function installPackages(repo: RepoConfig): Promise<Packages | null> {
   const lockfile = await readSourceFile(repo, `${root}bun.lock`);
   if (manifest === null || lockfile === null) return null;
   checkManifest(manifest, `${root}package.json`);
+  checkLockfile(lockfile, `${root}bun.lock`);
 
   const hash = createHash("sha256").update(manifest).update("\0").update(lockfile).digest("hex");
   const dir = join(PACKAGES_DIR, hash.slice(0, 16));
@@ -630,8 +631,10 @@ async function installPackages(repo: RepoConfig): Promise<Packages | null> {
 }
 
 // Packages come from a registry or a URL. A local path (`file:`, `link:`,
-// a workspace) would install files of the machine.
-function checkManifest(text: string, path: string): void {
+// a workspace, or a local patch) would install files of the machine.
+const LOCAL_SPEC_RE = /(^|[+@])(file|link|workspace|portal):|^\.{0,2}[/\\]|^~[/\\]|^[a-z]:[/\\]/i;
+
+export function checkManifest(text: string, path: string): void {
   let manifest: Record<string, unknown>;
   try {
     manifest = JSON.parse(text) as Record<string, unknown>;
@@ -644,7 +647,12 @@ function checkManifest(text: string, path: string): void {
     if (typeof value === "string") specs.push(value.trim());
     else if (value && typeof value === "object") Object.values(value).forEach(collect);
   };
-  for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+  for (const field of [
+    "dependencies",
+    "optionalDependencies",
+    "peerDependencies",
+    "patchedDependencies",
+  ]) {
     collect(manifest[field]);
   }
   collect(manifest.overrides);
@@ -652,12 +660,24 @@ function checkManifest(text: string, path: string): void {
   // What `catalog:` dependencies resolve to.
   collect(manifest.catalog);
   collect(manifest.catalogs);
-  // `file:` also after a protocol it qualifies (`git+file:`).
-  const local = specs.find((s) =>
-    /(^|\+)(file|link|workspace|portal):|^\.{0,2}[/\\]|^~[/\\]|^[a-z]:[/\\]/i.test(s),
-  );
+  // `file:` also after a protocol (`git+file:`) or npm alias (`npm:x@file:`).
+  const local = specs.find((s) => LOCAL_SPEC_RE.test(s));
   if (local) {
     throw new Error(`${path}: "${local}" is a local path; packages come from a registry or a URL`);
+  }
+}
+
+// Reject local-path resolutions (`pkg@file:...`, `pkg@link:...`, etc.) in
+// `bun.lock`, which could otherwise point a seemingly normal package.json
+// dependency at a file on the build machine.
+export function checkLockfile(text: string, path: string): void {
+  const m = text.match(
+    /(?:"[^"\n]*(?:@|\b(?:git\+)?)(?:file|link|workspace|portal):[^"\n]*"|"patchedDependencies"\s*:)/i,
+  );
+  if (m) {
+    throw new Error(
+      `${path}: local path or patch entry (${m[0].slice(0, 80)}) isn't allowed; packages come from a registry or a URL`,
+    );
   }
 }
 

@@ -6,6 +6,7 @@
 // YAML parser would be appropriate; this optional feature doesn't need one.
 
 import type { RepoConfig } from "../shared/types";
+import { isSafeHref, isUnsafePropKey } from "../shared/url";
 import { readSourceFile, docsRootPrefix } from "./sources";
 import { memo } from "./memo";
 
@@ -138,12 +139,10 @@ function stripYamlComment(line: string): string {
   return line;
 }
 
-const UNSAFE_HREF = /^\s*(?:javascript|vbscript|data):/i;
-
 function buildIndex(refs: XrefEntry[]): XrefMap {
-  const byUid: Record<string, XrefEntry> = {};
+  const byUid: Record<string, XrefEntry> = Object.create(null) as Record<string, XrefEntry>;
   for (const r of refs) {
-    if (!r.uid || !r.href || UNSAFE_HREF.test(r.href)) continue;
+    if (!r.uid || isUnsafePropKey(r.uid) || !r.href || !isSafeHref(r.href)) continue;
     byUid[r.uid] = r;
   }
   return { byUid };

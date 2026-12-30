@@ -7,6 +7,7 @@
 import type MarkdownItDefault from "markdown-it";
 type Token = NonNullable<ReturnType<MarkdownItDefault["parse"]>[number]>;
 import { walkBlocks, type Block, type Inline, type MarkdownAst } from "../../shared/markdown";
+import { isSafeEmbedSrc, isSafeHref, isSafeImageSrc, isUnsafePropKey } from "../../shared/url";
 import { highlightCode } from "./highlight";
 // The htmlparser2-based parser, as in src/web/htmlParser.ts.
 import htmlToDOM from "html-dom-parser/lib/server/html-to-dom";
@@ -604,25 +605,32 @@ function parseBlocks(
     // OPS triple-colon self-closing leaves.
     if (tok.type === "ops_image") {
       const m = (tok.meta ?? {}) as Record<string, string>;
-      blocks.push({
-        type: "opsImage",
-        src: opts.rewriteImage ? opts.rewriteImage(m.source ?? "") : (m.source ?? ""),
-        alt: m["alt-text"] ?? m.alt ?? "",
-        kind: (m.type as "content" | "icon" | "complex" | undefined) ?? "content",
-        lightbox: m.lightbox || undefined,
-        border: m.border === "true" ? true : m.border === "false" ? false : undefined,
-        caption: m.caption || undefined,
-      });
+      const src = opts.rewriteImage ? opts.rewriteImage(m.source ?? "") : (m.source ?? "");
+      if (isSafeImageSrc(src)) {
+        const lightbox = m.lightbox && isSafeHref(m.lightbox) ? m.lightbox : undefined;
+        blocks.push({
+          type: "opsImage",
+          src,
+          alt: m["alt-text"] ?? m.alt ?? "",
+          kind: (m.type as "content" | "icon" | "complex" | undefined) ?? "content",
+          lightbox,
+          border: m.border === "true" ? true : m.border === "false" ? false : undefined,
+          caption: m.caption || undefined,
+        });
+      }
       i++;
       continue;
     }
     if (tok.type === "ops_video") {
       const m = (tok.meta ?? {}) as Record<string, string>;
-      blocks.push({
-        type: "opsVideo",
-        src: m.source ?? "",
-        title: m.title || undefined,
-      });
+      const src = m.source ?? "";
+      if (isSafeEmbedSrc(src)) {
+        blocks.push({
+          type: "opsVideo",
+          src,
+          title: m.title || undefined,
+        });
+      }
       i++;
       continue;
     }
@@ -949,11 +957,13 @@ function inlinesFromTokens(tokens: Token[], opts: AstBuildOptions): Inline[] {
       case "link_open": {
         const href = t.attrGet("href") ?? "";
         const title = t.attrGet("title") ?? undefined;
+        const rewritten = rewriteHref(href, opts);
+        const safeHref = isSafeHref(rewritten) ? rewritten : "";
         top.push({
           type: "link",
-          href: rewriteHref(href, opts),
+          href: safeHref,
           title,
-          external: isExternal(href),
+          external: safeHref ? isExternal(safeHref) : false,
           children: [],
         });
         stack.push((top[top.length - 1] as Extract<Inline, { type: "link" }>).children);
@@ -967,7 +977,11 @@ function inlinesFromTokens(tokens: Token[], opts: AstBuildOptions): Inline[] {
         const alt = t.children?.map((c: Token) => c.content).join("") ?? "";
         const title = t.attrGet("title") ?? undefined;
         const finalSrc = opts.rewriteImage ? opts.rewriteImage(src) : src;
-        top.push({ type: "image", src: finalSrc, alt, title });
+        if (isSafeImageSrc(finalSrc)) {
+          top.push({ type: "image", src: finalSrc, alt, title });
+        } else if (alt) {
+          top.push({ type: "text", value: alt });
+        }
         break;
       }
       case "html_inline": {
@@ -1028,8 +1042,12 @@ function inlinesFromTokens(tokens: Token[], opts: AstBuildOptions): Inline[] {
           !tagOpen[2]!.trimEnd().endsWith("/") &&
           hasInlineClose(tokens, i, tagOpen[1]!)
         ) {
-          const attrs = parseRawAttrs(content);
-          if (tagOpen[1] === "a" && attrs.href) attrs.href = rewriteHref(attrs.href, opts);
+          const attrs = parseRawAttrs(content, tagOpen[1]!);
+          if (tagOpen[1] === "a" && attrs.href) {
+            const rewritten = rewriteHref(attrs.href, opts);
+            if (isSafeHref(rewritten)) attrs.href = rewritten;
+            else delete attrs.href;
+          }
           const node: Inline = { type: "element", tag: tagOpen[1]!, attrs, children: [] };
           top.push(node);
           stack.push(node.children);
@@ -1044,7 +1062,18 @@ function inlinesFromTokens(tokens: Token[], opts: AstBuildOptions): Inline[] {
           }
         }
         const html = dropScripts(content);
-        if (html) top.push({ type: "html", value: html });
+        if (!html) break;
+        if (/^<img(?=[\s/>])/i.test(html)) {
+          top.push({
+            type: "element",
+            tag: "img",
+            attrs: parseRawAttrs(html, "img"),
+            children: [],
+          });
+          break;
+        }
+        const sanitized = sanitizeInlineHtmlTag(html);
+        if (sanitized) top.push({ type: "html", value: sanitized });
         break;
       }
       case "ops_xref": {
@@ -1108,14 +1137,22 @@ function parentOfTop(stack: Inline[][], root: Inline[]): Inline | null {
 // (`<script setup>` importing a .vue file), never script for the browser.
 // Kept as HTML it would throw on a full load and not run at all after
 // client navigation, so it's dropped, as VitePress drops it.
-const SCRIPT_RE = /<script(?=[\s/>])[^>]*>[\s\S]*?(?:<\/script\s*>|$)|<\/script\s*>/gi;
+const SCRIPT_RE =
+  /<script(?=[\s/>])[^>]*>[\s\S]*?(?:<\/script(?:[\s/>][^>]*)?>|$)|<\/script(?:[\s/>][^>]*)?>/gi;
 
+// Loop until fixed point so nested markers (`<scr<script></script>ipt>`)
+// cannot reassemble a `<script>` tag after a single pass.
 function dropScripts(html: string): string {
-  return html.replace(SCRIPT_RE, "");
+  let out = html;
+  for (;;) {
+    const next = out.replace(SCRIPT_RE, "");
+    if (next === out) return out;
+    out = next;
+  }
 }
 
 function isScriptClose(t: Token): boolean {
-  return t.type === "html_inline" && /^<\/script\s*>$/i.test(t.content);
+  return t.type === "html_inline" && /^<\/script(?:[\s/>][^>]*)?>$/i.test(t.content);
 }
 
 function isExternal(href: string): boolean {
@@ -1157,18 +1194,62 @@ function hasInlineClose(tokens: Token[], openIdx: number, tag: string): boolean 
 
 const ATTR_RE = /([a-zA-Z_:][\w:.-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
 
+const EMBED_SRC_TAGS = new Set(["iframe", "embed", "object", "video", "audio", "source"]);
+
 // Attributes of a plain inline open tag, with character references decoded
-// (`&amp;` is `&`). Event handlers are left out: React won't set a string
-// as one.
-function parseRawAttrs(tag: string): Record<string, string> {
+// (`&amp;` is `&`). Event handlers, prototype keys, and unsafe URLs are dropped.
+function parseRawAttrs(tag: string, tagLower = ""): Record<string, string> {
   const [el] = (
     htmlToDOM as (html: string, opts?: unknown) => { attribs?: Record<string, string> }[]
   )(tag, { lowerCaseAttributeNames: false });
   const out: Record<string, string> = {};
   for (const [name, value] of Object.entries(el?.attribs ?? {})) {
-    if (!/^on/i.test(name)) out[name] = value;
+    const lower = name.toLowerCase();
+    if (isUnsafePropKey(name) || lower.startsWith("on") || lower === "srcdoc") continue;
+    if (
+      (lower === "href" ||
+        lower === "xlink:href" ||
+        lower === "action" ||
+        lower === "formaction") &&
+      !isSafeHref(value)
+    ) {
+      continue;
+    }
+    if (lower === "src" || lower === "data") {
+      const ok = EMBED_SRC_TAGS.has(tagLower) ? isSafeEmbedSrc(value) : isSafeImageSrc(value);
+      if (!ok) continue;
+    }
+    out[name] = value;
   }
   return out;
+}
+
+// Re-serializes a raw inline HTML opening/self-closing tag with unsafe
+// attributes stripped, leaving MathJax SVGs, task-list checkboxes, comments,
+// and closing tags untouched.
+function sanitizeInlineHtmlTag(html: string): string {
+  if (
+    html.startsWith("<mjx-container") ||
+    html.startsWith("<!--") ||
+    html.startsWith("</") ||
+    /<input[^>]*type=["']checkbox["']/i.test(html)
+  ) {
+    return html;
+  }
+  const m = html.match(/^<([a-z][a-z0-9-]*)([\s/>][\s\S]*)?>$/i);
+  if (!m) return html;
+  const tag = m[1]!.toLowerCase();
+  if (tag === "script") return "";
+  const selfClosing = html.trimEnd().endsWith("/>");
+  const attrs = parseRawAttrs(html, tag);
+  const attrStr = Object.entries(attrs)
+    .map(([k, v]) =>
+      v === ""
+        ? ` ${k}`
+        : ` ${k}="${v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}"`,
+    )
+    .join("");
+  return selfClosing ? `<${tag}${attrStr} />` : `<${tag}${attrStr}>`;
 }
 
 // Parse attribute strings from HTML opening tags ("a=\"b\" c='d' bare"). Used
@@ -1182,6 +1263,21 @@ function parseHtmlAttrs(src: string): Record<string, unknown> {
     const key = m[1]!;
     const raw = m[2] ?? m[3] ?? m[4];
     const outKey = key === "class" ? "className" : key === "for" ? "htmlFor" : key;
+    const lower = outKey.toLowerCase();
+    if (
+      isUnsafePropKey(outKey) ||
+      lower.startsWith("on") ||
+      lower === "dangerouslysetinnerhtml" ||
+      lower === "srcdoc"
+    ) {
+      continue;
+    }
+    if (raw !== undefined) {
+      if ((lower === "href" || lower === "action" || lower === "formaction") && !isSafeHref(raw)) {
+        continue;
+      }
+      if (lower === "src" && !isSafeImageSrc(raw)) continue;
+    }
     if (raw === undefined) out[outKey] = true;
     else if (raw === "true") out[outKey] = true;
     else if (raw === "false") out[outKey] = false;

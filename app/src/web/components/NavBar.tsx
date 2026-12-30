@@ -33,6 +33,7 @@ import {
 import { useEffect, useState } from "react";
 import { useVellum, type ThemeMode } from "../context";
 import { canonicalHref } from "../../shared/paths";
+import { isSafeHref } from "../../shared/url";
 import { localeSourcePrefix, type NavItem } from "../../shared/types";
 import { getSocialIconSvg, defaultSocialLabel } from "./SocialIcons";
 import { Segmented } from "./Segmented";
@@ -494,6 +495,7 @@ function SocialLinks() {
   return (
     <div className={styles.socials} role="group" aria-label={t("ui.socialLinks")}>
       {links.map((l, i) => {
+        if (!isSafeHref(l.link)) return null;
         const label = l.ariaLabel ?? defaultSocialLabel(l.icon) ?? t("ui.externalLink");
         const svg = getSocialIconSvg(l.icon);
         return (

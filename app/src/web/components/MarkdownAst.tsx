@@ -66,6 +66,7 @@ import {
 } from "../../shared/markdown";
 import { CODE_KEY_ATTR, MARKDOWN_ROOT, STATIC_RUN } from "../prerendered";
 import { format } from "../../shared/i18n";
+import { isSafeEmbedSrc, isSafeHref, isSafeImageSrc, isUnsafePropKey } from "../../shared/url";
 import { MermaidBlock } from "./MermaidBlock";
 import { RepoComponent } from "./RepoComponent";
 import { rewriteVueTags } from "./VueIslands";
@@ -654,10 +655,36 @@ function HtmlBlock({ value }: { value: string }) {
   // Suspense boundary so a lazy component of the registry that isn't loaded
   // yet (after a client-side navigation) suspends only this block.
   return (
-    <Suspense fallback={<div dangerouslySetInnerHTML={{ __html: rewritten }} />}>
+    <Suspense fallback={<div />}>
       <div>{parseHtml(rewritten, options)}</div>
     </Suspense>
   );
+}
+
+const EMBED_SRC_TAGS = new Set(["iframe", "embed", "object", "video", "audio", "source"]);
+
+function sanitizeDomAttribs(tagLower: string, attribs: Record<string, string>): void {
+  for (const [key, value] of Object.entries(attribs)) {
+    const lower = key.toLowerCase();
+    if (isUnsafePropKey(key) || lower.startsWith("on") || lower === "srcdoc") {
+      delete attribs[key];
+      continue;
+    }
+    if (
+      (lower === "href" ||
+        lower === "xlink:href" ||
+        lower === "action" ||
+        lower === "formaction") &&
+      !isSafeHref(value)
+    ) {
+      delete attribs[key];
+      continue;
+    }
+    if (lower === "src" || lower === "data") {
+      const ok = EMBED_SRC_TAGS.has(tagLower) ? isSafeEmbedSrc(value) : isSafeImageSrc(value);
+      if (!ok) delete attribs[key];
+    }
+  }
 }
 
 // `<Name />` closes the component, as in JSX. Parsed as HTML it would stay
@@ -680,8 +707,13 @@ function parserOptions(repoComponents: readonly string[]): HTMLReactParserOption
     replace(node) {
       if (!(node instanceof DomElement)) return undefined;
       const name = node.name;
+      const lower = name.toLowerCase();
+      if (lower === "script") return <Fragment />;
       const own = repoComponents.includes(name);
-      if (!own && !isRegisteredReactComponent(name)) return undefined;
+      if (!own && !isRegisteredReactComponent(name)) {
+        sanitizeDomAttribs(lower, node.attribs);
+        return undefined;
+      }
       const props = mapAttribsToProps(node.attribs);
       const children = domToReact(node.children as DOMNode[], options);
       if (own) {
@@ -706,6 +738,19 @@ function mapAttribsToProps(attribs: Record<string, string>): Record<string, unkn
     let outKey = key;
     if (key === "class") outKey = "className";
     else if (key === "for") outKey = "htmlFor";
+    const lower = outKey.toLowerCase();
+    if (
+      isUnsafePropKey(outKey) ||
+      lower.startsWith("on") ||
+      lower === "dangerouslysetinnerhtml" ||
+      lower === "srcdoc"
+    ) {
+      continue;
+    }
+    if ((lower === "href" || lower === "action" || lower === "formaction") && !isSafeHref(raw)) {
+      continue;
+    }
+    if (lower === "src" && !isSafeImageSrc(raw)) continue;
     // style="color: red; padding: 4px" -> object
     if (outKey === "style") {
       out.style = parseStyle(raw);
@@ -735,6 +780,7 @@ function parseStyle(raw: string): Record<string, string> {
     if (!prop) continue;
     // kebab-case -> camelCase for React's style object.
     const camel = prop.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+    if (isUnsafePropKey(camel)) continue;
     out[camel] = value;
   }
   return out;
@@ -788,23 +834,25 @@ function InlineNode({
           ))}
         </Text>
       );
-    case "link":
+    case "link": {
+      const safeHref = node.href && isSafeHref(node.href) ? node.href : undefined;
       return (
         <Link
-          href={node.href}
+          href={safeHref}
           title={node.title}
           className={styles.link}
           inline
-          {...(node.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+          {...(safeHref && node.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
         >
           {node.children.map((c, i) => (
             <Fragment key={i}>
               <InlineNode node={c} styles={styles} />
             </Fragment>
           ))}
-          {node.external && <Open24Regular className={styles.externalIcon} />}
+          {safeHref && node.external && <Open24Regular className={styles.externalIcon} />}
         </Link>
       );
+    }
     case "image":
       return (
         <Image
@@ -1306,7 +1354,7 @@ function OpsImageNode({
       )}
     </>
   );
-  if (block.lightbox) {
+  if (block.lightbox && isSafeHref(block.lightbox)) {
     return (
       <figure className={wrapClass}>
         <Link href={block.lightbox} target="_blank" rel="noopener noreferrer">
@@ -1322,6 +1370,7 @@ function OpsVideoNode({ block }: { block: Extract<Block, { type: "opsVideo" }> }
   const styles = useStyles();
   const { t } = useVellum();
   const src = block.src;
+  if (!isSafeEmbedSrc(src)) return null;
   // Heuristic: YouTube embed URLs and channel9 URLs render in an iframe;
   // raw video file URLs (mp4/webm/ogg) render via <video>. Anything we can't
   // confidently classify falls back to iframe, matching the OPS behaviour.

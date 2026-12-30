@@ -10,6 +10,7 @@
 import { useEffect, useRef } from "react";
 import { useVellum } from "../context";
 import { vueComponentPath } from "../../shared/paths";
+import { isUnsafePropKey } from "../../shared/url";
 import { format } from "../../shared/i18n";
 
 interface MountedIsland {
@@ -203,6 +204,7 @@ function parseAttrs(src: string): Record<string, unknown> {
   let m: RegExpExecArray | null;
   while ((m = re.exec(src)) !== null) {
     const key = m[1]!;
+    if (isUnsafePropKey(key)) continue;
     const value = m[2] ?? m[3] ?? m[4];
     if (value === undefined) {
       out[key] = true;
