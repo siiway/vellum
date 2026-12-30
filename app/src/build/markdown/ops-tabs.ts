@@ -98,7 +98,7 @@ export function applyOpsTabs(md: MarkdownIt): void {
           const nextTab = readTabHeading(tokens, innerEnd);
           if (nextTab && nextTab.level === head.level) break;
           const tk = tokens[innerEnd]!;
-          if (tk.type === "hr") break;
+          if (tk.type === "hr" || tk.type === "footnote_block_open") break;
           if (tk.type === "heading_open") {
             const headingLevel = parseInt(tk.tag.slice(1), 10);
             if (headingLevel <= head.level && !nextTab) break;

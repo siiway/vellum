@@ -413,7 +413,7 @@ describe("Build loader security", () => {
     );
     assert.throws(() =>
       checkManifest(
-        JSON.stringify({ patchedDependencies: { "foo@1.0.0": "../../secret.patch" } }),
+        JSON.stringify({ patchedDependencies: { "foo@1.0.0": "patches/foo.patch" } }),
         "package.json",
       ),
     );
@@ -425,6 +425,13 @@ describe("Build loader security", () => {
     );
     assert.throws(() => checkLockfile('{"packages":{"a":["a@../local","",{},""]}}', "bun.lock"));
     assert.throws(() => checkLockfile('{"packages":{"a":["a@/etc/passwd","",{},""]}}', "bun.lock"));
+    assert.throws(() =>
+      checkLockfile('{"packages":{"a":["a@1.0.0","file:///etc/passwd",{},""]}}', "bun.lock"),
+    );
+    assert.throws(() =>
+      checkLockfile('{"packages":{"a":["a@1.0.0","../evil.tgz",{},""]}}', "bun.lock"),
+    );
+    assert.throws(() => checkLockfile('{"workspaces":{"../../outside":{"name":"x"}}}', "bun.lock"));
     assert.throws(() =>
       checkLockfile('{"patchedDependencie\\u0073":{"a@1.0.0":"x.patch"}}', "bun.lock"),
     );

@@ -202,6 +202,24 @@ describe("markdown pipeline", () => {
       out.flatOutline.map((n) => n.slug),
       ["next-section"],
     );
+
+    // Unclosed ops-tabs must not swallow trailing page-level footnotes.
+    const tabsWithFootnotes = [
+      "Intro[^1].",
+      "",
+      "## [Win](#tab/win)",
+      "Win body.",
+      "",
+      "## [Mac](#tab/mac)",
+      "Mac body.",
+      "",
+      "[^1]: Page-level footnote.",
+    ].join("\n");
+    const fnOut = await renderMarkdown({ source: tabsWithFootnotes, linkContext: baseCtx });
+    assert.deepEqual(
+      fnOut.ast.blocks.map((b) => b.type),
+      ["paragraph", "opsTabs", "footnotes"],
+    );
   });
 
   it("renders inline, display, and numbered (eqno) math to SVG HTML", async () => {

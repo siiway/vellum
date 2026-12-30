@@ -643,17 +643,19 @@ export function checkManifest(text: string, path: string): void {
     throw new Error(`${path} isn't valid JSON`);
   }
   if (manifest.workspaces) throw new Error(`${path}: workspaces aren't supported`);
+  if (
+    manifest.patchedDependencies &&
+    typeof manifest.patchedDependencies === "object" &&
+    Object.keys(manifest.patchedDependencies).length > 0
+  ) {
+    throw new Error(`${path}: patchedDependencies aren't supported`);
+  }
   const specs: string[] = [];
   const collect = (value: unknown) => {
     if (typeof value === "string") specs.push(value.trim());
     else if (value && typeof value === "object") Object.values(value).forEach(collect);
   };
-  for (const field of [
-    "dependencies",
-    "optionalDependencies",
-    "peerDependencies",
-    "patchedDependencies",
-  ]) {
+  for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
     collect(manifest[field]);
   }
   collect(manifest.overrides);
@@ -759,7 +761,10 @@ export function checkLockfile(text: string, path: string): void {
   collectStrings(obj.catalog);
   collectStrings(obj.catalogs);
   if (obj.workspaces && typeof obj.workspaces === "object") {
-    for (const ws of Object.values(obj.workspaces as Record<string, unknown>)) {
+    for (const [wsKey, ws] of Object.entries(obj.workspaces as Record<string, unknown>)) {
+      if (wsKey !== "") {
+        throw new Error(`${path}: workspace "${wsKey}" isn't supported`);
+      }
       if (!ws || typeof ws !== "object") continue;
       const w = ws as Record<string, unknown>;
       for (const field of [
@@ -782,6 +787,10 @@ export function checkLockfile(text: string, path: string): void {
         const at = resolution.indexOf("@", resolution.startsWith("@") ? 1 : 0);
         const spec = at >= 0 ? resolution.slice(at + 1).trim() : resolution.trim();
         specs.push(spec);
+      }
+      const tarballOrRegistry = entry[1];
+      if (typeof tarballOrRegistry === "string" && tarballOrRegistry.trim()) {
+        specs.push(tarballOrRegistry.trim());
       }
       const meta = entry[2];
       if (meta && typeof meta === "object") {
