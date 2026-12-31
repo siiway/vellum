@@ -243,6 +243,28 @@ export async function buildPagePayload(
   const finalDescription =
     rendered.description || (route.pagePath === "index" ? route.repo.description : undefined);
 
+  // Layout renders `page.meta.title` as the page's hero `<h1>` on standard
+  // docs pages, so drop a duplicate leading `<h1>` in the body when its text
+  // matches `finalTitle` (prevents double titles on VitePress-style pages
+  // that open with `# Heading`).
+  const layoutKind = rendered.frontmatter.layout;
+  const isDocLayout =
+    layoutKind !== "home" &&
+    layoutKind !== "ms-learn" &&
+    layoutKind !== "search" &&
+    layoutKind !== "languages";
+  const firstBlock = rendered.ast.blocks[0];
+  const firstH1Outline = rendered.flatOutline.find((n) => n.depth === 1);
+  const ast =
+    isDocLayout &&
+    finalTitle &&
+    firstBlock?.type === "heading" &&
+    firstBlock.level === 1 &&
+    firstH1Outline &&
+    firstH1Outline.text.trim().toLowerCase() === finalTitle.trim().toLowerCase()
+      ? { blocks: rendered.ast.blocks.slice(1) }
+      : rendered.ast;
+
   return {
     found: true,
     sourcePath: matchedPath,
@@ -260,7 +282,7 @@ export async function buildPagePayload(
       // Pages are rendered light; the head script switches before first paint.
       initialTheme: "light",
       page: {
-        ast: rendered.ast,
+        ast,
         meta: {
           title: finalTitle,
           description: finalDescription,

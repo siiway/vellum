@@ -636,10 +636,15 @@ function shellPayload(
   layout: "search" | "languages",
   canonicalUrl: string,
 ): BootstrapPayload {
+  const multiRepo = site.repos.filter((r) => !r.excludeFromSearch).length > 1;
   const title = t(locale.code, layout === "search" ? "ui.search" : "ui.languages.title");
   const description = t(
     locale.code,
-    layout === "search" ? "ui.search.fullPageSubtitle" : "ui.languages.subtitle",
+    layout === "search"
+      ? multiRepo
+        ? "ui.search.fullPageSubtitle"
+        : "ui.search.fullPageSubtitleSingle"
+      : "ui.languages.subtitle",
   );
   return {
     config: site,

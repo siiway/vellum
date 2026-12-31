@@ -392,6 +392,11 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
 
   // Flat list for keyboard navigation that preserves visual order.
   const flat = useMemo(() => grouped.flatMap(([, h]) => h), [grouped]);
+  const multiRepo = useMemo(
+    () => data.config.repos.filter((r) => !r.excludeFromSearch).length > 1,
+    [data.config.repos],
+  );
+  const seeAllLabel = t(multiRepo ? "ui.search.seeAllResults" : "ui.search.seeAllResultsSingle");
 
   const persistRecent = useCallback((query: string) => setRecent(addRecent(query)), []);
 
@@ -560,11 +565,11 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
                   }}
                   role="button"
                   tabIndex={0}
-                  aria-label={`${t("ui.search.seeAllResults")} "${q}"`}
+                  aria-label={`${seeAllLabel} "${q}"`}
                 >
                   <Globe24Regular />
                   <span>
-                    {t("ui.search.seeAllResults")} "{q}"
+                    {seeAllLabel} "{q}"
                   </span>
                   <ChevronRight20Regular className="seeAllArrow" />
                 </div>
@@ -573,8 +578,7 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
               {grouped.length > 0 && (
                 <div id={listboxId} role="listbox" aria-label={t("ui.search")}>
                   {grouped.map(([repo, items], groupIndex) => {
-                    const showGroupHeader =
-                      data.config.repos.filter((r) => !r.excludeFromSearch).length > 1;
+                    const showGroupHeader = multiRepo;
                     let runningIdx = 0;
                     // Find this group's starting index by summing earlier groups' sizes.
                     for (const [r, list] of grouped) {

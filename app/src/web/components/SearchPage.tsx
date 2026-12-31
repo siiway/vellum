@@ -809,7 +809,7 @@ export function SearchPage() {
           {t("ui.search")}
         </Title2>
         <Body1 as="p" className={styles.subtitle}>
-          {t("ui.search.fullPageSubtitle")}
+          {t(multiRepo ? "ui.search.fullPageSubtitle" : "ui.search.fullPageSubtitleSingle")}
         </Body1>
       </header>
 
@@ -1058,7 +1058,9 @@ export function SearchPage() {
             <Body1Strong>
               {t("ui.search.empty")} "{q}"
             </Body1Strong>
-            <Caption1>{t("ui.search.noResultsHint")}</Caption1>
+            <Caption1>
+              {t(multiRepo ? "ui.search.noResultsHint" : "ui.search.noResultsHintSingle")}
+            </Caption1>
           </div>
         )}
 

@@ -325,8 +325,10 @@ describe("full static site build (single-repo, images, public/, base, git dates)
       );
 
       // Relative images copied to unencoded disk paths, URL-encoded in HTML,
-      // and SVG scripts stripped.
+      // and SVG scripts stripped. Also confirm the leading `# Getting Started`
+      // does not duplicate the hero `<h1>`.
       const introHtml = readFileSync(join(outDir, "guide", "intro", "index.html"), "utf8");
+      assert.equal(introHtml.match(/<h1\b/g)?.length, 1);
       assert.ok(introHtml.includes("/widget/_vellum/media/docs/docs/guide/pic%20with%20space.png"));
       assert.ok(introHtml.includes("/widget/_vellum/media/docs/docs/shared/diagram.svg"));
       assert.ok(existsSync(join(outDir, "_vellum/media/docs/docs/guide/pic with space.png")));
