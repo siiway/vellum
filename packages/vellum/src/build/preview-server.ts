@@ -44,6 +44,21 @@ export function isLoopbackHost(host: string): boolean {
   return h === "127.0.0.1" || h === "localhost" || h === "::1" || h === "[::1]";
 }
 
+// Normalizes a bind host for `net.Server.listen()`: defaults omitted host to
+// `"127.0.0.1"`, rejects empty/whitespace values, and strips brackets from
+// IPv6 literals like `"[::1]"` -> `"::1"`.
+export function normalizeListenHost(host: string | undefined): string {
+  if (host === undefined) return "127.0.0.1";
+  const trimmed = host.trim();
+  if (!trimmed) throw new Error(`Invalid host: ${JSON.stringify(host)}`);
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    const inner = trimmed.slice(1, -1);
+    if (!inner) throw new Error(`Invalid host: ${JSON.stringify(host)}`);
+    return inner;
+  }
+  return trimmed;
+}
+
 // Guards loopback-bound dev/preview servers against DNS rebinding attacks:
 // rejects any `Host` header whose hostname is not loopback (`localhost`,
 // `127.0.0.1`, `[::1]`).
@@ -172,7 +187,7 @@ export async function startPreviewServer(
   const basePrefix = normalizeBase(base);
   const encodedBaseRedirect = basePrefix ? `${encodePathSegments(basePrefix)}/` : "/";
   const outReal = await realpath(outDir);
-  const host = options.host ?? "127.0.0.1";
+  const host = normalizeListenHost(options.host);
   const requestedPort = options.port ?? 4173;
   const enforceLoopbackHost = isLoopbackHost(host);
 
@@ -280,7 +295,8 @@ export async function startPreviewServer(
 async function safeFile(rootReal: string, candidate: string): Promise<string | null> {
   try {
     const resolved = await realpath(candidate);
-    if (resolved !== rootReal && !resolved.startsWith(rootReal + sep)) return null;
+    const prefix = rootReal.endsWith(sep) ? rootReal : rootReal + sep;
+    if (resolved !== rootReal && !resolved.startsWith(prefix)) return null;
     const info = await stat(resolved);
     return info.isFile() ? resolved : null;
   } catch {

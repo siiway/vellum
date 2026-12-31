@@ -329,10 +329,11 @@ async function readCustomCss(ctx: BuildContext, site: VellumConfig): Promise<Cus
   const entries = site.site.customCss ?? [];
   if (!entries.length) return [];
   const rootReal = await realpath(ctx.rootDir);
+  const rootPrefix = rootReal.endsWith(sep) ? rootReal : rootReal + sep;
   const out: CustomCssFile[] = [];
   for (const rel of entries) {
     const full = await realpath(resolve(rootReal, rel));
-    if (full !== rootReal && !full.startsWith(rootReal + sep)) {
+    if (full !== rootReal && !full.startsWith(rootPrefix)) {
       throw new Error(`site.customCss entry ${JSON.stringify(rel)} escapes the project root`);
     }
     const content = await readFile(full, "utf8");

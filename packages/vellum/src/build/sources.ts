@@ -87,7 +87,7 @@ async function readSource<T>(
   if (
     !path ||
     path.startsWith("/") ||
-    path.startsWith("\\") ||
+    path.includes("\\") ||
     path.includes("\0") ||
     /^[a-zA-Z]:/.test(path)
   ) {
@@ -108,7 +108,8 @@ async function readSource<T>(
 }
 
 function isInside(root: string, path: string): boolean {
-  return path === root || path.startsWith(root + sep);
+  const prefix = root.endsWith(sep) ? root : root + sep;
+  return path === root || path.startsWith(prefix);
 }
 
 // The first of `paths`, in order, that exists and isn't empty.

@@ -5,7 +5,7 @@
 import { watch, existsSync, type FSWatcher } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { basename, dirname, extname, join, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import type { BootstrapPayload, LocaleConfig, RepoConfig, VellumConfig } from "../shared/types";
 import { contentKey, leanAst } from "../shared/markdown";
 import {
@@ -29,18 +29,12 @@ import {
   isAllowedLoopbackOrigin,
   isLoopbackHost,
   mimeType,
+  normalizeListenHost,
   type RunningServer,
 } from "./preview-server";
 import { bundleReactComponents, importReactComponents, type ReactBundle } from "./react";
 import { redirectPage, rootPage } from "./root-page";
-import {
-  fallbackLocale,
-  isPagePath,
-  listRepoPages,
-  localeBase,
-  pageRoute,
-  stubRoute,
-} from "./routes";
+import { fallbackLocale, listRepoPages, localeBase, pageRoute, stubRoute } from "./routes";
 import { sanitizeSvg } from "./sanitize-svg";
 import { buildSearchIndex, type IndexPage } from "./search-index";
 import {
@@ -97,7 +91,7 @@ interface DevState {
 
 export async function startDevServer(options: DevServerOptions = {}): Promise<RunningServer> {
   const rootDir = resolve(options.rootDir ?? process.cwd());
-  const host = options.host ?? "127.0.0.1";
+  const host = normalizeListenHost(options.host);
   const requestedPort = options.port ?? 5173;
   const enforceLoopbackHost = isLoopbackHost(host);
   const explicitConfigFile = options.configPath ? resolve(rootDir, options.configPath) : null;
@@ -125,6 +119,7 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<Ru
 
   let reloadTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingConfigReload = false;
+  let configReloadInFlight = false;
   let reloadGen = 0;
 
   const scheduleReload = (reloadConfig: boolean) => {
@@ -133,17 +128,22 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<Ru
     if (reloadTimer) clearTimeout(reloadTimer);
     reloadTimer = setTimeout(() => {
       reloadTimer = null;
-      const shouldReloadConfig = pendingConfigReload;
+      const shouldReloadConfig = pendingConfigReload || configReloadInFlight;
       pendingConfigReload = false;
       if (closed) return;
       const gen = ++reloadGen;
       void (async () => {
         try {
           if (shouldReloadConfig) {
-            const nextState = await initState(rootDir, options);
-            if (closed || gen !== reloadGen) return;
-            state = nextState;
-            rewatch();
+            configReloadInFlight = true;
+            try {
+              const nextState = await initState(rootDir, options);
+              if (closed || gen !== reloadGen) return;
+              state = nextState;
+              rewatch();
+            } finally {
+              if (gen === reloadGen) configReloadInFlight = false;
+            }
           } else {
             // Swap to a fresh BuildContext + caches atomically so in-flight
             // SSR requests finish cleanly against their captured snapshot and
@@ -261,8 +261,9 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<Ru
       res.end("Bad Request");
       return;
     }
-    const queryIdx = rawUrl.indexOf("?");
-    const rawSearch = queryIdx >= 0 ? (rawUrl.slice(queryIdx).split("#")[0] ?? "") : "";
+    // Use WHATWG URL `.search` so non-ASCII or control bytes in query strings
+    // are percent-encoded before ever reaching a `Location` redirect header.
+    const rawSearch = new URL(rawUrl, "http://localhost").search;
 
     const current = state;
     const basePrefix = normalizeBase(current.site.site.base);
@@ -474,10 +475,11 @@ async function initState(rootDir: string, options: DevServerOptions): Promise<De
   const rootReal = await realpath(rootDir);
 
   const customCss: CustomCssEntry[] = [];
+  const rootPrefix = rootReal.endsWith(sep) ? rootReal : rootReal + sep;
   for (let i = 0; i < (site.site.customCss?.length ?? 0); i++) {
     const rel = site.site.customCss![i]!;
     const full = await realpath(resolve(rootReal, rel));
-    if (full !== rootReal && !full.startsWith(rootReal + sep)) {
+    if (full !== rootReal && !full.startsWith(rootPrefix)) {
       throw new Error(`site.customCss entry ${JSON.stringify(rel)} escapes the project root`);
     }
     customCss.push({
@@ -571,6 +573,11 @@ async function handleInternalRoute(
   // `/_vellum/search/{locale}/{repo}.json`
   if (relPath.startsWith("/_vellum/search/") && relPath.endsWith(".json")) {
     const parts = relPath.slice("/_vellum/search/".length, -".json".length).split("/");
+    if (parts.length !== 2) {
+      res.writeHead(404);
+      res.end("Not Found");
+      return;
+    }
     const [localeCode, repoSlug] = parts;
     const repo = state.site.repos.find((r) => r.slug === repoSlug);
     const locale = state.site.site.locales.find((l) => l.code === localeCode);
@@ -708,6 +715,11 @@ async function tryServeRootPublic(
     }
     const file = await safeFile(publicReal, join(publicReal, trimmed));
     if (file) {
+      // Re-check reserved top-level names against the canonical resolved path
+      // so Windows trailing-dot, trailing-space, ADS, or 8.3 short-name
+      // aliases cannot serve reserved paths like `robots.txt` or `404.html`.
+      const resolvedTop = relative(publicReal, file).split(sep)[0]?.toLowerCase() ?? "";
+      if (RESERVED_PUBLIC_ROOTS.has(resolvedTop)) return false;
       const bytes = await readFile(file);
       sendBytes(res, bytes, mimeType(file), 200, headOnly);
       return true;
@@ -851,22 +863,20 @@ async function renderRoute(state: DevState, relPath: string): Promise<RenderedDe
   }
   if (!repo) return null;
 
-  // Enforce the same page exclusions as static builds (`_drafts/*`,
-  // `_includes/*`, `.vitepress/*`, `public/*.md`, and suppressed `index` when
-  // `landingPage` is configured).
-  if (!isPagePath(pagePath)) return null;
-  if (pagePath === "index" && landingPath(repo)) return null;
+  // Validate against `listRepoPages()` (memoized per BuildContext) so dev
+  // matches `buildSite()` 1:1: blocks excluded paths (`_drafts/`, case-variant
+  // `PUBLIC/*.md`), suppressed `landingPage` index/README aliases, cross-locale
+  // directory bleed (`/en-US/zh/guide`), and duplicate `/guide/index` routes.
+  const pages = await listRepoPages(site, repo);
+  const hasOwn = (pages[locale.code] ?? []).includes(pagePath);
+  const sourceLocale = hasOwn
+    ? undefined
+    : fallbackLocale(site, (code) => (pages[code] ?? []).includes(pagePath))?.code;
+  if (!hasOwn && !sourceLocale) return null;
 
   const react = await getReactBundle(state, repo);
   const route = pageRoute(site, repo, locale, pagePath);
-  let built = await buildPagePayload(site, route, react);
-  if (!built.found) {
-    const pages = await listRepoPages(site, repo);
-    const fb = fallbackLocale(site, (code) => (pages[code] ?? []).includes(pagePath));
-    if (fb && fb.code !== locale.code) {
-      built = await buildPagePayload(site, route, react, fb.code);
-    }
-  }
+  const built = await buildPagePayload(site, route, react, sourceLocale);
   if (!built.found) return null;
 
   const payload: BootstrapPayload = { ...built.payload, client: state.assets.id };
@@ -981,7 +991,8 @@ async function buildRepoSearchJson(
 async function safeFile(rootReal: string, candidate: string): Promise<string | null> {
   try {
     const resolved = await realpath(candidate);
-    if (resolved !== rootReal && !resolved.startsWith(rootReal + sep)) return null;
+    const prefix = rootReal.endsWith(sep) ? rootReal : rootReal + sep;
+    if (resolved !== rootReal && !resolved.startsWith(prefix)) return null;
     const info = await stat(resolved);
     return info.isFile() ? resolved : null;
   } catch {

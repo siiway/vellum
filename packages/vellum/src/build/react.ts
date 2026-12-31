@@ -642,7 +642,8 @@ function outsideRepo(path: string): boolean {
 async function inside(real: string, path: string): Promise<boolean> {
   try {
     const full = await realpath(path);
-    return full === real || full.startsWith(real + sep);
+    const prefix = real.endsWith(sep) ? real : real + sep;
+    return full === real || full.startsWith(prefix);
   } catch {
     return false;
   }

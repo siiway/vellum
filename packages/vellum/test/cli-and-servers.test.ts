@@ -19,6 +19,7 @@ import {
   decodeSafeRequestPath,
   formatServerUrl,
   isAllowedLoopbackHostHeader,
+  normalizeListenHost,
   startPreviewServer,
 } from "../src/build/preview-server";
 import { readSourceBytes } from "../src/build/sources";
@@ -179,9 +180,13 @@ describe("startPreviewServer", () => {
       await unicodeSrv.close();
     }
 
-    // IPv6 host URL formatting & strict Host / request-target parsing
+    // IPv6 host URL formatting, listen host normalization & strict Host / request-target parsing
     assert.equal(formatServerUrl("::1", 4173, ""), "http://[::1]:4173/");
     assert.equal(formatServerUrl("::", 4173, "/docs"), "http://localhost:4173/docs/");
+    assert.equal(normalizeListenHost(undefined), "127.0.0.1");
+    assert.equal(normalizeListenHost("[::1]"), "::1");
+    assert.throws(() => normalizeListenHost(""));
+    assert.throws(() => normalizeListenHost("   "));
     assert.equal(decodeSafeRequestPath("//docs/guide"), null);
     assert.equal(decodeSafeRequestPath("http://evil.example/secret"), null);
     assert.equal(isAllowedLoopbackHostHeader("localhost?evil.example"), false);
@@ -216,6 +221,7 @@ describe("startDevServer", () => {
 
     writeFileSync(join(dir, "secret.txt"), "ROOT-SECRET", "utf8");
     writeFileSync(join(dir, "docs", "_drafts", "secret.md"), "# Secret Draft\n", "utf8");
+    writeFileSync(join(dir, "docs", "public", "secret-doc.md"), "# Excluded Public MD\n", "utf8");
     writeFileSync(join(dir, "styles", "custom.css"), "body { --dev-css: 1; }\n", "utf8");
     writeFileSync(join(dir, "docs", "public", "robots-note.txt"), "public-ok", "utf8");
     let hasPublicSymlink = false;
@@ -334,11 +340,17 @@ export default defineConfig({
       assert.equal(travRes.status, 400);
       assert.ok(!travRes.body.includes("defineConfig"));
 
-      // Excluded `_drafts/` markdown must not be served (HTML or `.md`)
+      // Excluded `_drafts/`, case-variant `PUBLIC/*.md`, and extra search segments must 404
       const draftHtml = await fetch(`http://127.0.0.1:${srv.port}/sub/_drafts/secret`);
       assert.equal(draftHtml.status, 404);
       const draftMd = await fetch(`http://127.0.0.1:${srv.port}/sub/_drafts/secret.md`);
       assert.equal(draftMd.status, 404);
+      const pubCaseMd = await fetch(`http://127.0.0.1:${srv.port}/sub/PUBLIC/secret-doc`);
+      assert.equal(pubCaseMd.status, 404);
+      const extraSearch = await fetch(
+        `http://127.0.0.1:${srv.port}/sub/_vellum/search/en/docs/extra.json`,
+      );
+      assert.equal(extraSearch.status, 404);
 
       // Symlink inside docs/public/ pointing to project root must not leak
       if (hasPublicSymlink) {
@@ -393,7 +405,7 @@ describe("compiled CLI under Node and Bun", () => {
       const bunVersion = execFileSync("bun", [CLI_PATH, "--version"], { encoding: "utf8" }).trim();
       assert.equal(bunVersion, PKG_VERSION);
 
-      // Invalid --base and empty --port flags rejected cleanly.
+      // Invalid --base, empty --port, and empty --host flags rejected cleanly.
       assert.throws(() => {
         execFileSync("node", [CLI_PATH, "build", "--base", "https://evil.example"], {
           stdio: "pipe",
@@ -401,6 +413,11 @@ describe("compiled CLI under Node and Bun", () => {
       });
       assert.throws(() => {
         execFileSync("node", [CLI_PATH, "preview", "--port="], {
+          stdio: "pipe",
+        });
+      });
+      assert.throws(() => {
+        execFileSync("node", [CLI_PATH, "preview", "--host="], {
           stdio: "pipe",
         });
       });

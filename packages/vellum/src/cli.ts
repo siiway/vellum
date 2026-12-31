@@ -147,7 +147,15 @@ async function main(): Promise<void> {
   const base = strFlag(flags, "base");
   const clientDir = strFlag(flags, "client");
   const host =
-    flags.host === true ? "0.0.0.0" : typeof flags.host === "string" ? flags.host : undefined;
+    flags.host === true
+      ? "0.0.0.0"
+      : typeof flags.host === "string"
+        ? (() => {
+            const trimmed = flags.host.trim();
+            if (!trimmed) throw new Error(`Invalid host: ${JSON.stringify(flags.host)}`);
+            return trimmed;
+          })()
+        : undefined;
   const port = numFlag(flags, "port", "p");
 
   if (command === "init") {
