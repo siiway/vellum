@@ -15,7 +15,13 @@ import { join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
 import { initProject } from "../src/build/init";
 import { buildSite } from "../src/build/site";
-import { formatServerUrl, startPreviewServer } from "../src/build/preview-server";
+import {
+  decodeSafeRequestPath,
+  formatServerUrl,
+  isAllowedLoopbackHostHeader,
+  startPreviewServer,
+} from "../src/build/preview-server";
+import { readSourceBytes } from "../src/build/sources";
 import { startDevServer } from "../src/build/dev-server";
 
 const PKG_DIR = resolve(import.meta.dirname, "..");
@@ -173,9 +179,30 @@ describe("startPreviewServer", () => {
       await unicodeSrv.close();
     }
 
-    // IPv6 host URL formatting
+    // IPv6 host URL formatting & strict Host / request-target parsing
     assert.equal(formatServerUrl("::1", 4173, ""), "http://[::1]:4173/");
     assert.equal(formatServerUrl("::", 4173, "/docs"), "http://localhost:4173/docs/");
+    assert.equal(decodeSafeRequestPath("//docs/guide"), null);
+    assert.equal(decodeSafeRequestPath("http://evil.example/secret"), null);
+    assert.equal(isAllowedLoopbackHostHeader("localhost?evil.example"), false);
+    assert.equal(isAllowedLoopbackHostHeader("localhost#evil.example"), false);
+    assert.equal(isAllowedLoopbackHostHeader("@localhost:5173"), false);
+    assert.equal(isAllowedLoopbackHostHeader("localhost:5173/foo"), false);
+    assert.equal(isAllowedLoopbackHostHeader("127.0.0.1:5173"), true);
+    assert.equal(isAllowedLoopbackHostHeader("[::1]:5173"), true);
+
+    // Pre-containment guard in readSourceBytes: UNC, absolute, and drive-letter
+    // paths must return null immediately without invoking realpath().
+    const dummyRepo = {
+      slug: "docs",
+      source: "local" as const,
+      localPath: dir,
+      docsRoot: "",
+      displayName: "Docs",
+    };
+    assert.equal(await readSourceBytes(dummyRepo, "//127.0.0.1/share/x.png"), null);
+    assert.equal(await readSourceBytes(dummyRepo, "/etc/passwd"), null);
+    assert.equal(await readSourceBytes(dummyRepo, "C:/Windows/win.ini"), null);
   });
 });
 
@@ -328,6 +355,16 @@ export default defineConfig({
         origin: "http://evil.example",
       });
       assert.equal(sseBadOrigin.status, 403);
+
+      // UNC / absolute media path injection must be rejected with 404 (never
+      // passed to realpath() to trigger outbound SMB on Windows).
+      const uncRes = await rawGet(
+        srv.port,
+        "/sub/_vellum/media/docs///127.0.0.1/nonexistent-share/x.png",
+      );
+      assert.equal(uncRes.status, 404);
+      const driveRes = await rawGet(srv.port, "/sub/_vellum/media/docs/C:/Windows/x.png");
+      assert.equal(driveRes.status, 404);
 
       const sseHead = await rawGet(srv.port, "/sub/_vellum/dev-events", undefined, "HEAD");
       assert.equal(sseHead.status, 200);

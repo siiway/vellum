@@ -125,6 +125,7 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<Ru
 
   let reloadTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingConfigReload = false;
+  let reloadGen = 0;
 
   const scheduleReload = (reloadConfig: boolean) => {
     if (closed) return;
@@ -135,21 +136,31 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<Ru
       const shouldReloadConfig = pendingConfigReload;
       pendingConfigReload = false;
       if (closed) return;
+      const gen = ++reloadGen;
       void (async () => {
         try {
           if (shouldReloadConfig) {
             const nextState = await initState(rootDir, options);
-            if (closed) return;
+            if (closed || gen !== reloadGen) return;
             state = nextState;
             rewatch();
           } else {
-            // Clear memo, component bundles, and search indexes on content edit.
-            state.ctx.memo.clear();
-            state.ctx.serverComponents.clear();
-            state.reactBundles.clear();
-            state.searchCache.clear();
+            // Swap to a fresh BuildContext + caches atomically so in-flight
+            // SSR requests finish cleanly against their captured snapshot and
+            // stale React bundles cannot poison the new state.
+            const prev = state;
+            state = {
+              ...prev,
+              ctx: createBuildContext({
+                rootDir,
+                config: prev.site,
+                clientDir: options.clientDir,
+              }),
+              reactBundles: new Map(),
+              searchCache: new Map(),
+            };
           }
-          if (!closed) broadcastReload();
+          if (!closed && gen === reloadGen) broadcastReload();
         } catch (err) {
           console.error(`[vellum] reload failed: ${(err as Error).message}`);
         }
@@ -228,8 +239,6 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<Ru
       }
     }
   };
-
-  rewatch();
 
   const handler = async (req: IncomingMessage, res: ServerResponse) => {
     if (enforceLoopbackHost && !isAllowedLoopbackHostHeader(req.headers.host)) {
@@ -410,6 +419,8 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<Ru
   const addr = server.address();
   const port = typeof addr === "object" && addr ? addr.port : requestedPort;
   boundPort = port;
+  // Start file watchers only after listen() succeeds so EADDRINUSE never leaks FDs.
+  rewatch();
   const basePrefix = normalizeBase(state.site.site.base);
   const url = formatServerUrl(host, port, basePrefix);
 
@@ -501,10 +512,16 @@ async function initState(rootDir: string, options: DevServerOptions): Promise<De
 async function getReactBundle(state: DevState, repo: RepoConfig): Promise<ReactBundle> {
   let pending = state.reactBundles.get(repo.slug);
   if (!pending) {
-    pending = bundleReactComponents(repo, state.assets, state.site.site.base).then((bundle) => {
-      importReactComponents(repo, bundle);
-      return bundle;
-    });
+    pending = bundleReactComponents(repo, state.assets, state.site.site.base)
+      .then((bundle) => {
+        importReactComponents(repo, bundle);
+        return bundle;
+      })
+      .catch((err) => {
+        state.reactBundles.delete(repo.slug);
+        state.ctx.memo.delete(`react-bundle:${repo.slug}`);
+        throw err;
+      });
     state.reactBundles.set(repo.slug, pending);
   }
   return pending;
@@ -565,7 +582,10 @@ async function handleInternalRoute(
     const key = `${locale.code}:${repo.slug}`;
     let cached = state.searchCache.get(key);
     if (!cached) {
-      cached = buildRepoSearchJson(state, repo, locale);
+      cached = buildRepoSearchJson(state, repo, locale).catch((err) => {
+        state.searchCache.delete(key);
+        throw err;
+      });
       state.searchCache.set(key, cached);
     }
     const json = await cached;
@@ -581,7 +601,14 @@ async function handleInternalRoute(
       const mediaRel = rest.slice(slash + 1);
       const repo = state.site.repos.find((r) => r.slug === repoSlug);
       const ext = extname(mediaRel).toLowerCase();
-      if (repo && IMAGE_MEDIA_EXTS.has(ext)) {
+      if (
+        repo &&
+        mediaRel &&
+        !mediaRel.startsWith("/") &&
+        !mediaRel.startsWith("\\") &&
+        !/^[a-zA-Z]:/.test(mediaRel) &&
+        IMAGE_MEDIA_EXTS.has(ext)
+      ) {
         // Non-root `public/` references map to `{docsRoot}public/...`, while
         // relative images from pages (including `../public/...` above docsRoot)
         // map directly to `mediaRel`; try docsRoot first then fall back.

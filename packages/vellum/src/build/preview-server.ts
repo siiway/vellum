@@ -48,10 +48,18 @@ export function isLoopbackHost(host: string): boolean {
 // rejects any `Host` header whose hostname is not loopback (`localhost`,
 // `127.0.0.1`, `[::1]`).
 export function isAllowedLoopbackHostHeader(hostHeader: string | undefined): boolean {
-  if (!hostHeader) return false;
+  if (!hostHeader || hostHeader.includes("@") || hostHeader.includes("/")) return false;
   try {
     const parsed = new URL(`http://${hostHeader}`);
-    if (parsed.username || parsed.password || parsed.pathname !== "/") return false;
+    if (
+      parsed.username ||
+      parsed.password ||
+      parsed.pathname !== "/" ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      return false;
+    }
     const h = parsed.hostname.toLowerCase();
     return h === "localhost" || h === "127.0.0.1" || h === "[::1]";
   } catch {
@@ -82,10 +90,12 @@ export function isAllowedLoopbackOrigin(
 // encoding, NUL bytes, backslashes, and `..` traversal segments both before
 // and after WHATWG URL parsing.
 export function decodeSafeRequestPath(rawUrl: string): string | null {
+  if (!rawUrl.startsWith("/") || rawUrl.startsWith("//")) return null;
   try {
     const rawPath = rawUrl.split(/[?#]/)[0] ?? "/";
     const decodedRaw = decodeURIComponent(rawPath);
     if (
+      decodedRaw.startsWith("//") ||
       decodedRaw.includes("\0") ||
       decodedRaw.includes("\\") ||
       decodedRaw.split("/").includes("..")
@@ -93,8 +103,14 @@ export function decodeSafeRequestPath(rawUrl: string): string | null {
       return null;
     }
     const parsed = new URL(rawUrl, "http://localhost");
+    if (parsed.origin !== "http://localhost") return null;
     const pathname = decodeURIComponent(parsed.pathname);
-    if (pathname.includes("\0") || pathname.includes("\\") || pathname.split("/").includes("..")) {
+    if (
+      pathname.startsWith("//") ||
+      pathname.includes("\0") ||
+      pathname.includes("\\") ||
+      pathname.split("/").includes("..")
+    ) {
       return null;
     }
     return pathname;

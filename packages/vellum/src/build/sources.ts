@@ -81,9 +81,23 @@ async function readSource<T>(
   path: string,
   read: (full: string) => Promise<T>,
 ): Promise<T | null> {
+  // Reject absolute paths, Windows drive letters, UNC paths, backslashes, and
+  // NUL bytes before touching the filesystem so `realpath()` can never initiate
+  // outbound SMB/WebDAV requests or stat arbitrary host paths.
+  if (
+    !path ||
+    path.startsWith("/") ||
+    path.startsWith("\\") ||
+    path.includes("\0") ||
+    /^[a-zA-Z]:/.test(path)
+  ) {
+    return null;
+  }
   try {
     const root = await realpath(repoDir(repo));
-    const full = await realpath(resolve(root, path));
+    const candidate = resolve(root, path);
+    if (!isInside(root, candidate)) return null;
+    const full = await realpath(candidate);
     if (!isInside(root, full)) return null;
     return await read(full);
   } catch (e) {

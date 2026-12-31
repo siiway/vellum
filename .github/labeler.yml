@@ -3,29 +3,40 @@
 
 build:
   - changed-files:
-      - any-glob-to-any-file: "app/src/build/**"
+      - any-glob-to-any-file:
+          [
+            "packages/vellum/src/build/**",
+            "packages/vellum/src/cli.ts",
+            "packages/vellum/scripts/**",
+          ]
 
 web:
   - changed-files:
-      - any-glob-to-any-file: "app/src/web/**"
+      - any-glob-to-any-file: ["packages/vellum/src/web/**", "packages/vellum/src/client-api.ts"]
 
 docs:
   - changed-files:
-      - any-glob-to-any-file: ["app/local-docs/**", "README*.md", "AGENTS.md"]
+      - any-glob-to-any-file:
+          ["app/local-docs/**", "README*.md", "packages/*/README*.md", "AGENTS.md"]
 
 i18n:
   - changed-files:
-      - any-glob-to-any-file: "app/src/shared/i18n.ts"
+      - any-glob-to-any-file: "packages/vellum/src/shared/i18n.ts"
 
 config:
   - changed-files:
       - any-glob-to-any-file:
-          ["app/vellum.config.json", "app/src/shared/types.ts", "app/src/shared/site-schema.json"]
+          [
+            "app/vellum.config.json",
+            "packages/vellum/src/shared/types.ts",
+            "packages/vellum/src/shared/site-schema.json",
+          ]
 
 ci:
   - changed-files:
-      - any-glob-to-any-file: [".github/workflows/**", "app/prek.toml"]
+      - any-glob-to-any-file: [".github/workflows/**", "prek.toml", "scripts/**"]
 
 dependencies:
   - changed-files:
-      - any-glob-to-any-file: ["app/package.json", "app/bun.lock"]
+      - any-glob-to-any-file:
+          ["package.json", "packages/vellum/package.json", "app/package.json", "bun.lock"]

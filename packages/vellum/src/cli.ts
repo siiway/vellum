@@ -42,11 +42,16 @@ function parseArgs(argv: string[]): ParsedArgs {
       continue;
     }
     if (arg.startsWith("-") && arg.length > 1) {
-      const key = arg.slice(1);
-      if (valueFlags.has(key) && i + 1 < argv.length && !argv[i + 1]!.startsWith("-")) {
-        flags[key] = argv[++i]!;
+      const eq = arg.indexOf("=");
+      if (eq >= 0) {
+        flags[arg.slice(1, eq)] = arg.slice(eq + 1);
       } else {
-        flags[key] = true;
+        const key = arg.slice(1);
+        if (valueFlags.has(key) && i + 1 < argv.length && !argv[i + 1]!.startsWith("-")) {
+          flags[key] = argv[++i]!;
+        } else {
+          flags[key] = true;
+        }
       }
       continue;
     }
@@ -177,8 +182,17 @@ async function main(): Promise<void> {
   }
 
   if (command === "update") {
-    const { buildSite, updateSite } = await import("./index");
-    const result = await updateSite({ rootDir, configPath, outDir, clientDir });
+    const normalized = base !== undefined ? normalizeBase(base) : undefined;
+    const { buildSite, loadConfig, updateSite } = await import("./index");
+    let config;
+    if (base !== undefined) {
+      const loaded = await loadConfig(rootDir, configPath);
+      config = {
+        ...loaded.config,
+        site: { ...loaded.config.site, base: normalized ? `${normalized}/` : undefined },
+      };
+    }
+    const result = await updateSite({ rootDir, configPath, config, outDir, clientDir });
     if (result) {
       const { changed, failed } = result;
       console.log(
@@ -191,7 +205,7 @@ async function main(): Promise<void> {
       }
     } else {
       console.log("[vellum] no up-to-date last build to update, building everything");
-      await buildSite({ fetch: true, rootDir, configPath, outDir, clientDir });
+      await buildSite({ fetch: true, rootDir, configPath, config, outDir, clientDir });
       reportGitHubOutput(true);
     }
     return;
