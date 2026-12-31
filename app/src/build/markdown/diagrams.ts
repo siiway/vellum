@@ -14,7 +14,7 @@ import { join } from "node:path";
 import type { DiagramsConfig } from "../../shared/types";
 import { getBuildContext } from "../context";
 import { memo } from "../memo";
-import { sanitizeSvg } from "../sanitize-svg";
+import { sanitizeSvg, SVG_SANITIZER_VERSION } from "../sanitize-svg";
 
 // Public Kroki endpoint used when `diagrams.kroki === true` and no
 // VELLUM_KROKI_URL override is set.
@@ -60,7 +60,12 @@ export function renderMermaidSvg(
   // source picks the palette. Kroki passes the source through to mermaid
   // verbatim, so prepending the directive is enough — no Kroki options to set.
   const source = theme === "dark" ? `%%{init: {'theme':'dark'}}%%\n${trimmed}` : trimmed;
-  const hash = createHash("sha256").update(base).update("\0").update(source).digest("hex");
+  const hash = createHash("sha256")
+    .update(`v${SVG_SANITIZER_VERSION}\0`)
+    .update(base)
+    .update("\0")
+    .update(source)
+    .digest("hex");
   return memo(`diagram:mermaid:${hash}`, () => fetchSvgCached(base, source, hash));
 }
 
@@ -73,7 +78,10 @@ async function fetchSvgCached(
   const cacheFile = join(cacheDir, `${hash}.svg`);
   try {
     const cached = await readFile(cacheFile, "utf8");
-    if (cached && cached.length <= MAX_SVG_BYTES) return cached;
+    if (cached && cached.length <= MAX_SVG_BYTES) {
+      const clean = sanitizeSvg(cached, { allowForeignObject: true, allowStyle: true });
+      if (clean) return clean;
+    }
   } catch {
     // Cache miss.
   }

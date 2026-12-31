@@ -564,6 +564,38 @@ describe("full static site build (single-repo, images, public/, base, git dates)
     assert.ok(!nsXlink.includes("javascript:"));
     assert.ok(!nsXlink.includes("xl:href"));
 
+    // Double-entity `<style>` mXSS, `<title><style>` RAWTEXT bypass, `@import`
+    // entity bypass, and HTML breakout tags (`<p><plaintext>`, `<div>`) in SVGs.
+    const styleDoubleEntity = sanitizeSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg"><style>&amp;lt;/style&amp;gt;&amp;lt;img src=x onerror=alert(1)&amp;gt;</style></svg>',
+      { allowForeignObject: false, allowStyle: true },
+    );
+    assert.ok(!styleDoubleEntity.includes("&lt;"));
+    assert.ok(!styleDoubleEntity.includes("&amp;"));
+    assert.ok(styleDoubleEntity.includes("\\26 "));
+
+    const titleNestedStyle = sanitizeSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg"><title><style>@&#x69;mport "https://evil.example/x.css";</style></title></svg>',
+      { allowForeignObject: false, allowStyle: true },
+    );
+    assert.ok(!titleNestedStyle.includes("<style"));
+    assert.ok(!titleNestedStyle.includes("@"));
+
+    const styleImportEntity = sanitizeSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg"><style>@&amp;#x69;mport "https://evil.example/x.css";</style></svg>',
+      { allowForeignObject: false, allowStyle: true },
+    );
+    assert.ok(!styleImportEntity.includes("&#x69;"));
+
+    const htmlBreakout = sanitizeSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg"><p><plaintext>hi</p><div style="position:fixed">x</div><circle r="5"/></svg>',
+      { allowForeignObject: false, allowStyle: false },
+    );
+    assert.ok(!htmlBreakout.includes("<p"));
+    assert.ok(!htmlBreakout.includes("plaintext"));
+    assert.ok(!htmlBreakout.includes("<div"));
+    assert.ok(htmlBreakout.includes("<circle"));
+
     // Multi-repo `public/xss.html` referenced as an image must NEVER be copied to `_vellum/media/`.
     const dir = makeTempProject({
       "repo-a/index.md": "# Repo A\n\n![xss](/xss.html)\n![ok](/ok.png)\n",
@@ -597,6 +629,51 @@ describe("full static site build (single-repo, images, public/, base, git dates)
       await buildSite({ fetch: false, rootDir: dir, config: cfg, clientDir, outDir });
       assert.ok(!existsSync(join(outDir, "_vellum", "media", "repo-a", "public", "xss.html")));
       assert.ok(existsSync(join(outDir, "_vellum", "media", "repo-a", "public", "ok.png")));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves custom h1 id on deduplication, ignores leading [!INCLUDE] h1, skips public/*.md and build dirs", async () => {
+    const dir = makeTempProject({
+      "index.md": "# Welcome {#custom-welcome}\n\nIntro paragraph.\n",
+      "_inc.md": "# Different Included Heading\n\nIncluded text.\n",
+      "with-include.md": [
+        "---",
+        "title: Main Title",
+        "---",
+        "",
+        "[!INCLUDE [inc](./_inc.md)]",
+        "",
+        "Body text.",
+      ].join("\n"),
+      "public/llms.md": "# Raw static markdown file\n",
+    });
+    const clientDir = join(dir, "dist", "client");
+    const outDir = join(dir, "dist", "site");
+    writeFakeClient(clientDir);
+    try {
+      const cfg = await resolveConfig({ site: { title: "Root Docs" } }, dir);
+      // First build
+      await buildSite({ fetch: false, rootDir: dir, config: cfg, clientDir, outDir });
+      // Second build with existing `dist/site` present must NOT walk `dist/` as pages.
+      await buildSite({ fetch: false, rootDir: dir, config: cfg, clientDir, outDir });
+
+      // Leading h1 deduplicated AND its `{#custom-welcome}` id preserved on the hero `<h1>`.
+      const homeHtml = readFileSync(join(outDir, "index.html"), "utf8");
+      assert.equal(homeHtml.match(/<h1\b/g)?.length, 1);
+      assert.ok(homeHtml.includes('id="custom-welcome"'));
+
+      // Leading [!INCLUDE] h1 with a different title is NOT mistakenly dropped.
+      const incHtml = readFileSync(join(outDir, "with-include", "index.html"), "utf8");
+      assert.ok(incHtml.includes("Different Included Heading"));
+
+      // `public/llms.md` is copied as a static file, NOT compiled into `/public/llms`.
+      assert.ok(existsSync(join(outDir, "llms.md")));
+      assert.ok(!existsSync(join(outDir, "public", "llms", "index.html")));
+
+      // Build output dirs (`dist/site`, `dist/client`) are never walked as doc pages.
+      assert.ok(!existsSync(join(outDir, "dist")));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

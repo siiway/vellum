@@ -81,6 +81,7 @@ const useStyles = makeStyles({
     display: "block",
     letterSpacing: "-0.015em",
     marginBlock: 0,
+    scrollMarginTop: "68px",
   },
   description: {
     display: "block",
@@ -220,7 +221,7 @@ export function Layout() {
               <FallbackNotice />
               {page.meta.title && (
                 <header className={styles.hero} lang={lang}>
-                  <Title1 as="h1" className={styles.title}>
+                  <Title1 as="h1" id={page.meta.titleId} className={styles.title}>
                     {page.meta.title}
                   </Title1>
                   {page.meta.description && (

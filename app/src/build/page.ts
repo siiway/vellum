@@ -25,7 +25,7 @@ import {
   stripSiteBase,
 } from "../shared/paths";
 import { isSafeHref, isSafeImageSrc } from "../shared/url";
-import { componentNames, type Block } from "../shared/markdown";
+import { componentNames, type Block, type Inline } from "../shared/markdown";
 import {
   docsRootPrefix,
   fetchFirstSourceFile,
@@ -244,9 +244,11 @@ export async function buildPagePayload(
     rendered.description || (route.pagePath === "index" ? route.repo.description : undefined);
 
   // Layout renders `page.meta.title` as the page's hero `<h1>` on standard
-  // docs pages, so drop a duplicate leading `<h1>` in the body when its text
-  // matches `finalTitle` (prevents double titles on VitePress-style pages
-  // that open with `# Heading`).
+  // docs pages, so drop a duplicate leading `<h1>` in the body when its own
+  // text matches `finalTitle` (reading text directly from `firstBlock.children`
+  // so a leading `[!INCLUDE]` can never mismatch against `flatOutline`).
+  // Preserve `firstBlock.id` on `meta.titleId` so `#custom-id` and search
+  // section jumps still land on the page's `<h1>`.
   const layoutKind = rendered.frontmatter.layout;
   const isDocLayout =
     layoutKind !== "home" &&
@@ -254,16 +256,14 @@ export async function buildPagePayload(
     layoutKind !== "search" &&
     layoutKind !== "languages";
   const firstBlock = rendered.ast.blocks[0];
-  const firstH1Outline = rendered.flatOutline.find((n) => n.depth === 1);
-  const ast =
+  const dedupeLeadingH1 =
     isDocLayout &&
-    finalTitle &&
+    !!finalTitle &&
     firstBlock?.type === "heading" &&
     firstBlock.level === 1 &&
-    firstH1Outline &&
-    firstH1Outline.text.trim().toLowerCase() === finalTitle.trim().toLowerCase()
-      ? { blocks: rendered.ast.blocks.slice(1) }
-      : rendered.ast;
+    inlinePlainText(firstBlock.children).trim().toLowerCase() === finalTitle.trim().toLowerCase();
+  const ast = dedupeLeadingH1 ? { blocks: rendered.ast.blocks.slice(1) } : rendered.ast;
+  const titleId = dedupeLeadingH1 && firstBlock.id ? firstBlock.id : undefined;
 
   return {
     found: true,
@@ -285,6 +285,7 @@ export async function buildPagePayload(
         ast,
         meta: {
           title: finalTitle,
+          titleId,
           description: finalDescription,
           frontmatter: rendered.frontmatter,
           outline: rendered.outline,
@@ -397,6 +398,42 @@ function relativeDocsPath(matched: string, repo: RepoConfig): string {
 function titleFromPath(p: string): string {
   const name = p.split("/").pop() ?? p;
   return name.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function inlinePlainText(nodes: Inline[]): string {
+  let out = "";
+  for (const n of nodes) {
+    switch (n.type) {
+      case "text":
+      case "code":
+        out += n.value;
+        break;
+      case "br":
+        out += " ";
+        break;
+      case "strong":
+      case "em":
+      case "del":
+      case "link":
+      case "element":
+      case "reactComponent":
+        out += inlinePlainText(n.children);
+        break;
+      case "image":
+        out += n.alt;
+        break;
+      case "xref":
+        out += n.display ?? n.target;
+        break;
+      case "html":
+        // Strip tags (e.g. `<sup>1</sup>`) while keeping visible text.
+        out += n.value.replace(/<[^>]*>/g, "");
+        break;
+      default:
+        break;
+    }
+  }
+  return out;
 }
 
 function xrefResolver(xrefMap: XrefMap | null) {

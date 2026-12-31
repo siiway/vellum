@@ -172,7 +172,8 @@ export function VellumProvider({
   );
 
   const isRendered = (url: URL) =>
-    url.pathname === renderedRef.current.pathname && url.search === renderedRef.current.search;
+    normPathname(url.pathname) === normPathname(renderedRef.current.pathname) &&
+    url.search === renderedRef.current.search;
 
   const prefetch = useCallback((link: URL) => {
     if (link.origin !== window.location.origin || !/^https?:$/.test(link.protocol)) return;
@@ -411,6 +412,10 @@ export function VellumProvider({
 const PREFETCH_TTL_MS = 30_000;
 // How long the pointer rests on a link before its payload is prefetched.
 const PREFETCH_HOVER_MS = 80;
+
+function normPathname(pathname: string): string {
+  return pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+}
 
 // The canonical URL of an internal link (see canonicalHref).
 function canonicalUrl(url: URL, data: BootstrapPayload): URL {

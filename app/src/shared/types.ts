@@ -332,6 +332,9 @@ export interface OutlineNode {
 
 export interface PageMeta {
   title: string;
+  // Anchor id preserved from a deduplicated leading `<h1>` so `#slug` and
+  // search-result section jumps still land on the hero title.
+  titleId?: string;
   description?: string;
   frontmatter: Record<string, unknown>;
   outline: OutlineNode[];

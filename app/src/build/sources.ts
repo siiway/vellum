@@ -110,17 +110,29 @@ export async function fetchFirstSourceFile(
 }
 
 // Every file in the repo, as sorted `/`-separated paths relative to its
-// directory. Skips `.git` and `node_modules`.
+// directory. Skips `.git`, `node_modules`, and the active build's own output,
+// client, cache, source-clone, and staging directories (important when a
+// single-repo site sets `docsRoot: ""` at the project root).
 export function listSourceFiles(repo: RepoConfig): Promise<string[]> {
   return memo(`files:${repo.slug}`, async () => {
+    const ctx = getBuildContext();
     const root = repoDir(repo);
+    const ignoredDirs = new Set(
+      [ctx.outDir, ctx.clientDir, ctx.sourcesDir, ctx.cacheDir, ctx.stageDir].map((d) =>
+        resolve(d),
+      ),
+    );
     const out: string[] = [];
     const walk = async (dir: string) => {
       for (const e of await readdir(dir, { withFileTypes: true })) {
         if (e.name === ".git" || e.name === "node_modules") continue;
         const full = join(dir, e.name);
-        if (e.isDirectory()) await walk(full);
-        else if (e.isFile()) out.push(relative(root, full).split(sep).join("/"));
+        if (e.isDirectory()) {
+          if (ignoredDirs.has(resolve(full))) continue;
+          await walk(full);
+        } else if (e.isFile()) {
+          out.push(relative(root, full).split(sep).join("/"));
+        }
       }
     };
     if (existsSync(root)) await walk(root);

@@ -102,9 +102,11 @@ export function fallbackLocale(
 }
 
 // Whether a source file is a page. `rel` is relative to the docs root,
-// without `.md`. A file under a directory, or with a name, starting with `_`
-// (includes, drafts) or `.` (`.vitepress`) isn't.
+// without `.md`. A file under `public/` (static assets), or under a directory
+// or with a name starting with `_` (includes, drafts) or `.` (`.vitepress`),
+// isn't.
 export function isPagePath(rel: string): boolean {
+  if (rel === "public" || rel.startsWith("public/")) return false;
   return !rel.split("/").some((seg) => seg.startsWith("_") || seg.startsWith("."));
 }
 
