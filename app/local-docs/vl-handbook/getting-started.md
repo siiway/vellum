@@ -57,10 +57,11 @@ We assume you have **Bun 1.1+**, **Node 22+**, and **git** installed (plus
 `VELLUM_GITHUB_TOKEN` if cloning private GitHub docs repos, and a Cloudflare
 account if deploying with Wrangler).
 
-::: tip Use what's already in the box
-The default `app/vellum.config.json` in this repository wires up real SiiWay
-projects (`siiway/prism`, `siiway/glint`) plus this local handbook. You can
-run it with no edits to explore the multi-repo surface first.
+::: tip Built-in example config
+The default `app/vellum.config.json` in this repository is pre-configured with
+SiiWay's docs repos (`siiway/prism`, `siiway/glint`) and this local handbook,
+so you can run `bun run dev` right away to try out a multi-repo portal before
+swapping in your own repos.
 :::
 
 ### 1. Clone and install

@@ -22,13 +22,9 @@ Vellum 是一个静态站点生成器：构建时预先渲染好每个页面，C
 | `vellum preview [root]`        | 本地预览 `dist/site`（支持干净 URL、`site.base` 与本地化 `404.html`）。|
 | `vellum update [root]`         | 只重新渲染有变更的 GitHub 仓库。详见 [更新内容](./updating-content)。  |
 
-常用参数：`-c, --config <path>`、`-o, --out <dir>`、`--base <path>`、
-`--no-fetch`、`-p, --port <port>` 与 `--host [host]`。
+常用参数：`-c, --config <path>`、`-o, --out <dir>`、`--base <path>`、`--no-fetch`、`-p, --port <port>` 与 `--host [host]`。
 
-在本 monorepo 仓库开发时，在仓库根目录运行：`bun run build:pkg` 构建
-`@siiway/vellum`（预构建客户端、Node/Bun 产物、CLI、类型与 schema），
-`bun run build` 还会构建 `app/dist/site`，`bun run --cwd app deploy`
-执行 `wrangler deploy`。
+在本 monorepo 仓库开发时，在仓库根目录运行：`bun run build:pkg` 构建 `@siiway/vellum`（预构建客户端、Node/Bun 产物、CLI、类型与 schema），`bun run build` 还会构建 `app/dist/site`，`bun run --cwd app deploy` 执行 `wrangler deploy`。
 
 ### 构建产物
 

@@ -5,15 +5,9 @@ description: "vellum.config.json 的每个字段都有解释，附带示例。"
 
 # 配置参考
 
-Vellum 构建时会从项目根目录读取 `vellum.config.ts`（或 `.mts`、`.mjs`、`.js`、`.json`）；
-如果没有配置文件，则以零配置单仓库模式运行。TypeScript 配置可以从
-`@siiway/vellum` 导入 `defineConfig` 获得完整的编辑器类型提示；JSON 配置可引用
-`@siiway/vellum/schema.json`（在本仓库中位于
-`packages/vellum/src/shared/site-schema.json`）获得自动补全与校验。
+Vellum 构建时会从项目根目录读取 `vellum.config.ts`（或 `.mts`、`.mjs`、`.js`、`.json`）；如果没有配置文件，则以零配置单仓库模式运行。TypeScript 配置可以从 `@siiway/vellum` 导入 `defineConfig` 获得完整的编辑器类型提示；JSON 配置可引用 `@siiway/vellum/schema.json`（在本仓库中位于 `packages/vellum/src/shared/site-schema.json`）获得自动补全与校验。
 
-这份 schema 是由 `bun run gen:schema` 从
-[`packages/vellum/src/shared/types.ts`](https://github.com/siiway/vellum/blob/main/packages/vellum/src/shared/types.ts)
-生成的；当你新增字段时去改类型文件即可。
+这份 schema 是由 `bun run gen:schema` 从 [`packages/vellum/src/shared/types.ts`](https://github.com/siiway/vellum/blob/main/packages/vellum/src/shared/types.ts) 生成的；当你新增字段时去改类型文件即可。
 
 ## 顶层结构
 
