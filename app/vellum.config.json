@@ -1,5 +1,5 @@
 {
-  "$schema": "./src/shared/site-schema.json",
+  "$schema": "../packages/vellum/src/shared/site-schema.json",
   "site": {
     "title": "SiiWay Vellum",
     "url": "https://docs.siiway.org",

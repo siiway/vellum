@@ -88,7 +88,7 @@ Nested warning inside a details. Both close with their own `:::`.
 The default `markdown-it-container` only forward-scans for the next `:::`
 regardless of nesting, so the stock VitePress workaround is to use four
 colons for the outer container. Vellum's
-[`containers.ts`](https://github.com/siiway/vellum/blob/main/app/src/build/markdown/containers.ts)
+[`containers.ts`](https://github.com/siiway/vellum/blob/main/packages/vellum/src/build/markdown/containers.ts)
 replaces that with a depth-tracking parser so plain `:::` works as authors
 expect.
 :::

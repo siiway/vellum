@@ -1,64 +1,104 @@
 ---
 title: Getting Started
-description: "Install Vellum, point it at a repo, and ship a docs site to Cloudflare."
+description: "Install @siiway/vellum for a standalone docs site, or run a multi-repo portal."
 ---
 
 # Getting Started
 
-This guide walks from a fresh clone to a deployed docs site in about ten
-minutes. We assume you already have:
+You can use Vellum in two ways:
 
-- **Node 22+** and **Bun 1.1+** installed (Bun is the package manager + script
-  runner; Vite runs through it).
-- A **Cloudflare account** with a workers subdomain enabled.
-- **git** on your PATH: the build clones the GitHub-backed repos.
-- A **GitHub personal access token** that can read your private docs repos,
-  set as `VELLUM_GITHUB_TOKEN` (only for private repos; public repos clone
-  unauthenticated).
+1. **As a standalone npm package (`@siiway/vellum`)** — drop it into any
+   project like VitePress, run `vellum dev` with live reload, and publish
+   `dist/site` to any static host (GitHub Pages, Cloudflare, Netlify, Vercel,
+   S3). Works on **Node 22+** and **Bun**.
+2. **As a multi-repo docs portal** — combine multiple GitHub repositories and
+   local docs into one unified site (the `app/` workspace in this repository
+   is a live example deployed to Cloudflare Workers).
+
+## Option A: Standalone package (`@siiway/vellum`)
+
+Install the package and scaffold a starter site:
+
+```bash
+npm install -D @siiway/vellum
+npx vellum init
+npx vellum dev
+```
+
+Or with Bun:
+
+```bash
+bun add -d @siiway/vellum
+bunx vellum init
+bunx vellum dev
+```
+
+`vellum init` creates `vellum.config.ts`, `docs/index.md`, and
+`docs/guide/getting-started.md`. `vellum dev` starts a local dev server on
+`http://127.0.0.1:5173` that renders pages on demand and reloads the browser
+automatically whenever you edit Markdown, custom CSS, or `vellum.config.ts`.
+
+Zero-config works too: if you already have Markdown files in `docs/` (or the
+project root), run `npx vellum dev` directly without a config file.
+
+Build and preview the static output:
+
+```bash
+npx vellum build       # writes dist/site
+npx vellum preview     # serves dist/site on http://127.0.0.1:4173
+```
+
+Pass `--base /my-repo/` (or set `site.base` in `vellum.config.ts`) when
+hosting under a subpath such as GitHub Pages.
+
+## Option B: Multi-repo portal (this repository)
+
+We assume you have **Bun 1.1+**, **Node 22+**, and **git** installed (plus
+`VELLUM_GITHUB_TOKEN` if cloning private GitHub docs repos, and a Cloudflare
+account if deploying with Wrangler).
 
 ::: tip Use what's already in the box
-The default `vellum.config.json` in the repo wires up two real SiiWay projects
-(`siiway/prism`, `siiway/glint`) plus this local handbook. You can build the
-site from that config with no edits and play with the surface before plugging
-in your own content.
+The default `app/vellum.config.json` in this repository wires up real SiiWay
+projects (`siiway/prism`, `siiway/glint`) plus this local handbook. You can
+run it with no edits to explore the multi-repo surface first.
 :::
 
-## 1. Clone and install
+### 1. Clone and install
 
 ```bash
 git clone https://github.com/siiway/vellum.git
-cd vellum/app
+cd vellum
 bun install
 ```
 
-## 2. Develop locally
+### 2. Develop locally
 
 ```bash
 bun run dev
 ```
 
-This runs the full build (`bun run build`: the client bundle, then every
-page of every repo into `dist/site`), then starts `wrangler dev` on
-`http://127.0.0.1:8787`, which serves `dist/site` the way production does,
-redirects and 404 pages included.
+This builds the `@siiway/vellum` workspace package and starts `vellum dev` in
+`app/` with live reload (cloning any missing GitHub repos into `app/.sources/`
+on first start).
 
-The build doesn't watch for changes. After editing, rebuild in another
-terminal while `wrangler dev` keeps serving:
+When developing the engine itself (`packages/vellum/src/`), rebuild the
+package or full site from the repository root:
 
 | You changed                             | Run                              |
 | --------------------------------------- | -------------------------------- |
-| React code (`src/web/`)                 | `bun run build`                  |
-| Local docs, config or the renderer      | `bun run build:pages --no-fetch` |
-| Nothing; you want new docs repo commits | `bun run update`                 |
+| Local docs or `app/vellum.config.json`  | Auto-reloads in `bun run dev`    |
+| Package code (`packages/vellum/src/`)   | `bun run build:pkg`              |
+| Full static site build (`app/dist/site`)| `bun run build`                  |
+| Nothing; you want new docs repo commits | `bun run --cwd app update`       |
 
-`--no-fetch` reuses the repos already cloned under `.sources/` instead of
-fetching them again. A repo with no clone there yet, or with a clone of another
-repository because you changed its `owner` or `repo`, is still cloned.
+Pass `--no-fetch` (`vellum build --no-fetch` or `vellum dev --no-fetch`) to
+reuse the repos already cloned under `.sources/` without fetching updates.
 
-## 3. Configure your repos
+### 3. Configure your repos
 
-Open [`vellum.config.json`](./configuration) and replace the bundled examples
-with your own. The minimum viable repo entry is:
+Open [`app/vellum.config.json`](./configuration) (or create a
+`vellum.config.ts` with `defineConfig`) and replace the bundled examples with
+your own. The minimum viable repo entry is:
 
 # [GitHub source](#tab/github)
 
@@ -94,7 +134,7 @@ there.
 
 See [Sources](./sources) for the full comparison and other config options.
 
-## 4. Author a page
+### 4. Author a page
 
 Create `docs/index.md` (or `local-docs/my-docs/index.md`):
 
@@ -118,25 +158,23 @@ flowchart LR
 ```
 ````
 
-Rebuild and reload — the page is at `/{prefix}/my-docs`, under your locale's
-URL prefix (`/en-US/my-docs` with the bundled config).
+In single-repo mode the page is at `/`; in multi-repo mode it is at
+`/{prefix}/my-docs` (`/en-US/my-docs` with the bundled config).
 
-## 5. Deploy
+### 5. Deploy
 
-When you're ready to push to Cloudflare:
+Upload `dist/site` to any static host, or deploy the bundled `app/` portal to
+Cloudflare Workers:
 
 ```bash
-bun run deploy
+bun run build
+bun run --cwd app deploy
 ```
 
-`bun run deploy` runs the full build, then `wrangler deploy`, which uploads
-`dist/site` as static assets. You'll see a
-`https://vellum.<your-subdomain>.workers.dev` URL when it finishes.
-
-::: tip Keep content current
+::: tip Keep multi-repo content current
 A deploy is a snapshot of the docs repos. To pick up later commits, run
-`bun run update && wrangler deploy`, or let the **Update content** workflow
-do it. See [Updating content](./updating-content).
+`vellum update` and redeploy, or let the **Update content** workflow do it.
+See [Updating content](./updating-content).
 :::
 
 ## What works for which source
@@ -147,16 +185,17 @@ do it. See [Updating content](./updating-content).
 | Sidebar discovery     |       ✓       |      ✓       |
 | Search index          |       ✓       |      ✓       |
 | OPS extensions        |       ✓       |      ✓       |
-| Mermaid via Kroki     |       ✓       |      ✓       |
+| Mermaid (client/Kroki)|       ✓       |      ✓       |
 | Math (MathJax)        |       ✓       |      ✓       |
 | xref resolution       |       ✓       |      ✓       |
-| "Last updated" footer |       ✓       |      —       |
-| Edit-on-GitHub button |       ✓       |      —       |
+| "Last updated" footer |       ✓       |      ✓¹      |
+| Edit-on-GitHub button |       ✓       |      ✓²      |
 | Incremental update    |       ✓       |      —       |
 
-Local repos skip last-updated and edit-link affordances because the build
-has no history of theirs to ask, and they change with this repository, so a
-deploy (not an incremental update) publishes their edits.
+¹ Local sources read git commit timestamps automatically when inside a git
+repository (disable with `site.lastUpdated: false`).
+² Configure `editLinkPattern` (at top level in single-repo mode or on the repo
+entry) to show edit links for local sources.
 
 ## Next steps
 

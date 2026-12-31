@@ -1,7 +1,7 @@
 name: Deploy
 
-# Builds the whole static site (client bundle + every page of every docs repo)
-# and deploys it to the production `vellum` Worker (docs.siiway.org,
+# Builds `@siiway/vellum` and the full static site (every page of every docs
+# repo) and deploys it to the production `vellum` Worker (docs.siiway.org,
 # vellum.siiway.org) as static assets. If the repository is also connected to
 # Cloudflare Workers Builds, disconnect it under the Worker's Settings ->
 # Builds in the dashboard, or every push to main deploys twice.
@@ -14,9 +14,9 @@ name: Deploy
 # re-renders just the repos that changed. This workflow leaves the build in the
 # Actions cache for it.
 #
-# The prek hooks from app/prek.toml (file checks, prettier, eslint, typecheck,
-# client build) run first, so a failure stops the deploy before anything
-# reaches production.
+# The prek hooks from prek.toml (file checks, prettier, eslint, typecheck,
+# tests, client build, NOTICE.md) run first, so a failure stops the deploy
+# before anything reaches production.
 #
 # Two jobs, because the build runs the docs repos' code: it renders their
 # React components (the "React components in Markdown" handbook page). The
@@ -52,9 +52,6 @@ jobs:
     # A manual run started from another branch must not ship that branch.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: app
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,25 +63,34 @@ jobs:
         with:
           bun-version: 1.4.4
 
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
       - name: Cache Bun install cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('app/bun.lock') }}
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
             bun-${{ runner.os }}-
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Build @siiway/vellum package
+        run: bun run build:pkg
+
       - name: Commit hooks (prettier, eslint, file checks)
         run: bunx prek run -c prek.toml --all-files --show-diff-on-failure --color=always
 
-      - name: Push hooks (typecheck, build and NOTICE.md)
+      - name: Push hooks (typecheck, test, build and NOTICE.md)
         run: bunx prek run -c prek.toml --all-files --hook-stage pre-push --color=always
 
-      - name: Build
-        run: bun run build
+      - name: Build site
+        run: bun run --cwd app build
         env:
           VELLUM_GITHUB_TOKEN: ${{ secrets.VELLUM_GITHUB_TOKEN }}
 
@@ -113,9 +119,6 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: app
     # Gate point: add required reviewers or an environment-scoped token to the
     # `production` Environment to control deploys.
     environment:
@@ -153,10 +156,11 @@ jobs:
             echo "::error::The build has symbolic links."
             exit 1
           fi
-          rm -rf dist
-          mv "$BUILD" dist
+          rm -rf app/dist
+          mv "$BUILD" app/dist
 
       - name: Deploy
+        working-directory: app
         run: bunx wrangler deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

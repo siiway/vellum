@@ -14,7 +14,7 @@ Vellum 提供两种搜索界面，都在读者的浏览器里运行同一套搜�
 
 构建时为每个仓库的每种语言写一份索引，位于
 `/_vellum/search/{locale}/{repo}.json`
-（[`src/build/search-index.ts`](https://github.com/siiway/vellum/blob/main/app/src/build/search-index.ts)）：
+（[`src/build/search-index.ts`](https://github.com/siiway/vellum/blob/main/packages/vellum/src/build/search-index.ts)）：
 
 1. 取该仓库在该语言下的页面，也就是构建会渲染的那些页面。
 2. 抽取每个页面的可搜索文本：frontmatter 的 `title` / `description` /
@@ -22,7 +22,7 @@ Vellum 提供两种搜索界面，都在读者的浏览器里运行同一套搜�
 3. 每份索引最多保留 200 个页面，每个页面保留前 12,000 个字符。
 
 第一次搜索时会拉取所需的索引；打分
-（[`src/shared/search.ts`](https://github.com/siiway/vellum/blob/main/app/src/shared/search.ts)）
+（[`src/shared/search.ts`](https://github.com/siiway/vellum/blob/main/packages/vellum/src/shared/search.ts)）
 在浏览器里进行。打分代码是一个单独的小 chunk，只有在有人搜索时才会加载。
 
 ::: note 为什么不上花哨的索引器
@@ -64,7 +64,7 @@ Vellum 提供两种搜索界面，都在读者的浏览器里运行同一套搜�
 ## 对话框
 
 由 `Ctrl K`（macOS 上是 `Cmd K`）或 `/` 触发。实现位于
-[`src/web/components/SearchDialog.tsx`](https://github.com/siiway/vellum/blob/main/app/src/web/components/SearchDialog.tsx)。
+[`src/web/components/SearchDialog.tsx`](https://github.com/siiway/vellum/blob/main/packages/vellum/src/web/components/SearchDialog.tsx)。
 
 特性：
 

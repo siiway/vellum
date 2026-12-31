@@ -7,20 +7,20 @@ description: "Every field in vellum.config.json explained, with examples."
 
 Vellum's build reads `vellum.config.ts` (or `.mts`, `.mjs`, `.js`, `.json`)
 at the project root — or runs zero-config in single-repo mode when none is
-present. The JSON shape is fully described by a JSON Schema at
-`src/shared/site-schema.json` — modern editors will autocomplete and validate
-the config when you keep the `"$schema": "./src/shared/site-schema.json"` line
-at the top.
+present. TypeScript configs can import `defineConfig` from `@siiway/vellum`
+for full editor type-checking. For JSON configs, `@siiway/vellum` exports a
+JSON Schema at `@siiway/vellum/schema.json`
+(`packages/vellum/src/shared/site-schema.json` in this repository).
 
 The schema is generated from
-[`src/shared/types.ts`](https://github.com/siiway/vellum/blob/main/app/src/shared/types.ts)
+[`packages/vellum/src/shared/types.ts`](https://github.com/siiway/vellum/blob/main/packages/vellum/src/shared/types.ts)
 by `bun run gen:schema`; edit the types if you add new fields.
 
 ## Top-level shape
 
 ```json
 {
-  "$schema": "./src/shared/site-schema.json",
+  "$schema": "./node_modules/@siiway/vellum/dist/site-schema.json",
   "site": {
     /* SiteConfig */
   },
@@ -188,12 +188,12 @@ bindings: it's static assets only.
 
 ## Regenerating the schema
 
-When you edit `src/shared/types.ts`:
+When you edit `packages/vellum/src/shared/types.ts`:
 
 ```bash
 bun run gen:schema
 ```
 
-This re-derives `src/shared/site-schema.json` from the TypeScript types,
-preserving the curated descriptions, regex patterns, and conditional
-requireds defined in `scripts/gen-site-schema.ts`.
+This re-derives `packages/vellum/src/shared/site-schema.json` from the
+TypeScript types, preserving the curated descriptions, regex patterns, and
+conditional requireds defined in `packages/vellum/scripts/gen-site-schema.ts`.

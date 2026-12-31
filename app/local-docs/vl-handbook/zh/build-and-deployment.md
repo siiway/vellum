@@ -9,20 +9,26 @@ Vellum 是一个静态站点生成器：构建时预先渲染好每个页面，C
 [Workers 静态资源](https://developers.cloudflare.com/workers/static-assets/)
 的形式提供构建结果，每个请求都不运行任何代码。
 
-## 构建
+## CLI 与构建命令
 
-在 `app/` 下运行：
+使用 `@siiway/vellum` CLI（同时支持 Node 22+ 与 Bun）：
 
-| 命令                             | 作用                                                           |
-| -------------------------------- | -------------------------------------------------------------- |
-| `bun run build`                  | 先 `build:client`，再 `build:pages`。                          |
-| `bun run build:client`           | Vite 把 React 客户端构建到 `dist/client`。                     |
-| `bun run build:pages`            | 克隆或更新每个 GitHub 仓库，然后把每个页面渲染到 `dist/site`。 |
-| `bun run build:pages --no-fetch` | 同上，但使用 `.sources/` 中已有的克隆。                        |
-| `bun run update`                 | 只重新渲染有变更的仓库。详见 [更新内容](./updating-content)。  |
-| `bun run deploy`                 | 先 `bun run build`，再 `wrangler deploy`。                     |
+| 命令                           | 作用                                                                   |
+| ------------------------------ | ---------------------------------------------------------------------- |
+| `vellum init [dir] [--force]`  | 生成 `vellum.config.ts` 与示例文档。                                   |
+| `vellum dev [root]`            | 启动按需渲染与实时重载的本地开发服务器（默认 `:5173`）。               |
+| `vellum build [root]`          | 克隆或更新 GitHub 仓库（如有），并将所有页面渲染到 `dist/site`。       |
+| `vellum build --no-fetch`      | 复用 `.sources/` 中已有的克隆进行构建，不重新拉取。                    |
+| `vellum preview [root]`        | 本地预览 `dist/site`（支持干净 URL、`site.base` 与本地化 `404.html`）。|
+| `vellum update [root]`         | 只重新渲染有变更的 GitHub 仓库。详见 [更新内容](./updating-content)。  |
 
-`build:pages` 需要客户端构建：每个页面都会引用带 hash 的 bundle。
+常用参数：`-c, --config <path>`、`-o, --out <dir>`、`--base <path>`、
+`--no-fetch`、`-p, --port <port>` 与 `--host [host]`。
+
+在本 monorepo 仓库开发时，在仓库根目录运行：`bun run build:pkg` 构建
+`@siiway/vellum`（预构建客户端、Node/Bun 产物、CLI、类型与 schema），
+`bun run build` 还会构建 `app/dist/site`，`bun run --cwd app deploy`
+执行 `wrangler deploy`。
 
 ### 构建产物
 
@@ -112,7 +118,7 @@ Cloudflare 对静态资源的默认设置：浏览器会重新验证，文件未
   不支持 WebMCP 的浏览器会跳过它。
 
 `.well-known` 下的文件和 `Link` 头与 sitemap 一样需要 `site.url`。它们全部来自
-配置，所以 `bun run update` 不会改动它们。
+配置，所以 `vellum update` 不会改动它们。
 
 页面的 Markdown 就是它的源文件原样，只改了一处：链接按 HTML 页面的方式解析。指向
 其他页面的链接指向那些页面的 Markdown（`./setup.md` → `/en-US/glint/guide/setup.md`），
@@ -127,17 +133,19 @@ Cloudflare 对静态资源的默认设置：浏览器会重新验证，文件未
 
 ## 部署
 
+在仓库根目录运行（或在 `app/` 中运行 `bun run deploy`）：
+
 ```bash
-bun run deploy
+bun run build && bun run --cwd app deploy
 ```
 
 它在你的机器上以你的身份构建并部署：构建会用你的权限运行文档仓库的 React 组件，包括 wrangler 的登录信息（见[安全](./react-in-markdown#安全)）。你不放心交出这些的仓库，交给下面的工作流去部署。
 
-要部署到生产环境以外的地方，使用 `wrangler.jsonc` 中的 `preview` 环境
+要部署到生产环境以外的地方，使用 `app/wrangler.jsonc` 中的 `preview` 环境
 （`workers.dev`，不绑定自定义域名）：
 
 ```bash
-bun run build && bunx wrangler deploy --env preview
+bun run build && bunx --cwd app wrangler deploy --env preview
 ```
 
 ### GitHub Actions

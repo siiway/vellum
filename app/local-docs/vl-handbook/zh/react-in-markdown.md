@@ -7,7 +7,7 @@ description: "把 FluentUI 原语或文档仓库自己的组件直接写进 .md 
 
 Vellum 识别 markdown 中的 PascalCase HTML 标签，并把它们作为真正的
 React 组件挂载，而不是通过 `dangerouslySetInnerHTML` 当作惰性 HTML 输出。可识别的标签集合是一个精选注册表，位于
-[`src/web/reactComponents.ts`](https://github.com/siiway/vellum/blob/main/app/src/web/reactComponents.ts)，再加上[文档仓库列出的组件](#来自文档仓库的组件)——所以作者可以放心使用，无需担心 XSS。
+[`src/web/reactComponents.ts`](https://github.com/siiway/vellum/blob/main/packages/vellum/src/web/reactComponents.ts)，再加上[文档仓库列出的组件](#来自文档仓库的组件)——所以作者可以放心使用，无需担心 XSS。
 
 ## 已注册的组件
 
@@ -161,11 +161,11 @@ export default function Counter({ start = 0, children }: { start?: number; child
 - 名字使用 PascalCase。在仓库的页面上，仓库的组件会取代注册表中的同名组件；如果它的 VitePress 主题也注册了这个名字，则仍是那个 Vue 组件。
 - 组件从[引擎](#引擎)导入 React 和 Fluent UI，按相对路径导入仓库中的 `.tsx`、`.ts`、`.jsx`、`.js`、`.json` 和 `.css` 文件，并导入文档根安装的[包](#包)。
 - 它导入的样式表作用于整个页面，所以请给其中的类名加上前缀。不支持 CSS Modules。只作用于组件自身的样式，请使用 Fluent 或 Griffel 的 `makeStyles`。
-- `vellum` 中的 `usePage()` 返回页面的 `lang`、`isDark`、`accent`（站点的强调色，形如 `#rrggbb`）、`path`、`title`、`description` 和 `frontmatter`，并跟随主题切换。
+- `vellum`（或 `@siiway/vellum/client`）中的 `usePage()` 返回页面的 `lang`、`isDark`、`accent`（站点的强调色，形如 `#rrggbb`）、`path`、`title`、`description` 和 `frontmatter`，并跟随主题切换。
 - 属性按上文的规则变成 props，标签的内容成为它的 children。
 - 构建会把组件渲染进页面的 HTML（以浅色主题），所以它在页面脚本加载之前就会显示，没有 JavaScript 也能看到。搜索中是标签的内容。
 - 由于构建会运行组件，组件渲染时不能使用 `window` 或 `document`（请在 effect 中使用），并且每次渲染结果都要相同：渲染内容中不要用 `Date.now()` 或 `Math.random()`。
-- 无法构建的组件、无法安装的包，或在构建渲染时抛出错误的组件，都会让仓库的构建失败，和无法渲染的页面一样，因此 `bun run update` 会保留该仓库上一次的页面。在读者浏览器中抛出错误的组件会在它的位置显示错误。
+- 无法构建的组件、无法安装的包，或在构建渲染时抛出错误的组件，都会让仓库的构建失败，和无法渲染的页面一样，因此 `vellum update` 会保留该仓库上一次的页面。在读者浏览器中抛出错误的组件会在它的位置显示错误。
 
 ### 引擎
 
@@ -173,7 +173,7 @@ React、Griffel 和每个 Fluent UI v9 包都来自 Vellum 的客户端构建，
 
 - `react`、`react/jsx-runtime`、`react-dom`
 - `@fluentui/react-components`、组成它的各个 `@fluentui/react-*` 包、`@griffel/react` 和 `@griffel/core`
-- `vellum`
+- `vellum`（或 `@siiway/vellum/client`）
 
 对 `@fluentui/react-components` 的导入会变成对它所重新导出的包的导入，只包括组件用到的那些。Fluent 的图标（`@fluentui/react-icons`）不在引擎中：组件从它的包中打包它用到的那几个。引擎中各包的其他路径（例如 `react-dom/client`）不能导入。
 

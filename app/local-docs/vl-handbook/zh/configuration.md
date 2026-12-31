@@ -6,20 +6,20 @@ description: "vellum.config.json 的每个字段都有解释，附带示例。"
 # 配置参考
 
 Vellum 构建时会从项目根目录读取 `vellum.config.ts`（或 `.mts`、`.mjs`、`.js`、`.json`）；
-如果没有配置文件，则以零配置单仓库模式运行。JSON 格式的形状由位于
-`src/shared/site-schema.json` 的 JSON Schema 完整描述——只要在文件顶部保留
-`"$schema": "./src/shared/site-schema.json"` 这一行，现代编辑器就会在编辑配置时
-自动补全和校验。
+如果没有配置文件，则以零配置单仓库模式运行。TypeScript 配置可以从
+`@siiway/vellum` 导入 `defineConfig` 获得完整的编辑器类型提示；JSON 配置可引用
+`@siiway/vellum/schema.json`（在本仓库中位于
+`packages/vellum/src/shared/site-schema.json`）获得自动补全与校验。
 
 这份 schema 是由 `bun run gen:schema` 从
-[`src/shared/types.ts`](https://github.com/siiway/vellum/blob/main/app/src/shared/types.ts)
+[`packages/vellum/src/shared/types.ts`](https://github.com/siiway/vellum/blob/main/packages/vellum/src/shared/types.ts)
 生成的；当你新增字段时去改类型文件即可。
 
 ## 顶层结构
 
 ```json
 {
-  "$schema": "./src/shared/site-schema.json",
+  "$schema": "./node_modules/@siiway/vellum/dist/site-schema.json",
   "site": {
     /* SiteConfig */
   },
@@ -178,12 +178,12 @@ RepoConfig，外加几个可选的本地源用于手册和落地页。
 
 ## 重新生成 schema
 
-修改 `src/shared/types.ts` 之后：
+修改 `packages/vellum/src/shared/types.ts` 之后：
 
 ```bash
 bun run gen:schema
 ```
 
-这会基于 TypeScript 类型重新生成 `src/shared/site-schema.json`，
-同时保留 `scripts/gen-site-schema.ts` 里定义的描述、正则模式、
+这会基于 TypeScript 类型重新生成 `packages/vellum/src/shared/site-schema.json`，
+同时保留 `packages/vellum/scripts/gen-site-schema.ts` 里定义的描述、正则模式、
 以及条件性必填规则。

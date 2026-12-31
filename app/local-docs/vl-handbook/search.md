@@ -18,7 +18,7 @@ reader's browser:
 
 The build writes one index per repo per locale, at
 `/_vellum/search/{locale}/{repo}.json`
-([`src/build/search-index.ts`](https://github.com/siiway/vellum/blob/main/app/src/build/search-index.ts)):
+([`src/build/search-index.ts`](https://github.com/siiway/vellum/blob/main/packages/vellum/src/build/search-index.ts)):
 
 1. Takes the repo's pages in that locale, the same ones the build renders.
 2. Extracts each page's searchable text: frontmatter `title` /
@@ -27,7 +27,7 @@ The build writes one index per repo per locale, at
 3. Keeps up to 200 pages per index, and the first 12,000 characters of each.
 
 The first search fetches the indexes it needs; scoring
-([`src/shared/search.ts`](https://github.com/siiway/vellum/blob/main/app/src/shared/search.ts))
+([`src/shared/search.ts`](https://github.com/siiway/vellum/blob/main/packages/vellum/src/shared/search.ts))
 runs in the browser. The scoring code is its own small chunk, loaded only
 when someone searches.
 
@@ -80,7 +80,7 @@ both.
 ## The dialog
 
 Triggered by `Ctrl K` (`Cmd K` on macOS) or `/`. Implementation lives in
-[`src/web/components/SearchDialog.tsx`](https://github.com/siiway/vellum/blob/main/app/src/web/components/SearchDialog.tsx).
+[`src/web/components/SearchDialog.tsx`](https://github.com/siiway/vellum/blob/main/packages/vellum/src/web/components/SearchDialog.tsx).
 
 Features:
 

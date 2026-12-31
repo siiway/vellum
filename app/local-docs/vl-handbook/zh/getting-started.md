@@ -1,60 +1,99 @@
 ---
 title: 快速开始
-description: "安装 Vellum，指向一个仓库，然后把文档站点部署到 Cloudflare。"
+description: "安装 @siiway/vellum 构建独立文档站，或运行多仓库文档门户。"
 ---
 
 # 快速开始
 
-本指南将带你从一次全新的 clone 开始，在大约十分钟内完成一个上线的文档站点。
-我们假设你已经准备好：
+Vellum 支持两种使用方式：
 
-- 已安装 **Node 22+** 和 **Bun 1.1+**（Bun 同时充当包管理器和脚本运行器，
-  Vite 通过它运行）。
-- 一个开启了 workers 子域名的 **Cloudflare 账号**。
-- PATH 中可用的 **git**：构建时会克隆 GitHub 来源的仓库。
-- 一个能读取你的私有文档仓库的 **GitHub 个人访问令牌**，设置为
-  `VELLUM_GITHUB_TOKEN`（仅私有仓库需要；公开仓库可以匿名克隆）。
+1. **作为独立 npm 包（`@siiway/vellum`）** —— 像 VitePress 一样装进任意项目，
+   运行 `vellum dev`（自带实时重载），然后把 `dist/site` 部署到任意静态托管
+   （GitHub Pages、Cloudflare、Netlify、Vercel、S3）。同时支持 **Node 22+** 与 **Bun**。
+2. **作为多仓库文档门户** —— 把多个 GitHub 仓库和本地文档合并成一个统一站点
+   （本仓库中的 `app/` 就是一个部署到 Cloudflare Workers 的现成示例）。
+
+## 方式 A：独立使用（`@siiway/vellum`）
+
+安装包并初始化一个示例站点：
+
+```bash
+npm install -D @siiway/vellum
+npx vellum init
+npx vellum dev
+```
+
+或者使用 Bun：
+
+```bash
+bun add -d @siiway/vellum
+bunx vellum init
+bunx vellum dev
+```
+
+`vellum init` 会生成 `vellum.config.ts`、`docs/index.md` 和
+`docs/guide/getting-started.md`。`vellum dev` 会在 `http://127.0.0.1:5173`
+启动本地开发服务器，按需渲染页面，并在编辑 Markdown、自定义 CSS 或
+`vellum.config.ts` 时自动刷新浏览器。
+
+零配置同样可用：如果项目里已经有 `docs/`（或根目录 Markdown 文件），
+无需配置文件即可直接运行 `npx vellum dev`。
+
+构建并预览静态产物：
+
+```bash
+npx vellum build       # 输出到 dist/site
+npx vellum preview     # 在 http://127.0.0.1:4173 预览 dist/site
+```
+
+部署到子路径（例如 GitHub Pages）时，传入 `--base /my-repo/` 或在
+`vellum.config.ts` 中设置 `site.base`。
+
+## 方式 B：多仓库门户（本仓库）
+
+假设你已安装 **Bun 1.1+**、**Node 22+** 和 **git**（如需克隆私有 GitHub
+文档仓库，请设置 `VELLUM_GITHUB_TOKEN`；如部署到 Cloudflare，请准备
+Cloudflare 账号）。
 
 ::: tip 直接使用箱内已有的内容
-仓库自带的 `vellum.config.json` 已经接好了两个真实的 SiiWay 项目
-（`siiway/prism`、`siiway/glint`）以及本地的这份手册。你可以直接用这份配置
-构建站点，在接入自己的内容之前先把功能玩一遍。
+本仓库自带的 `app/vellum.config.json` 已经接好了真实的 SiiWay 项目
+（`siiway/prism`、`siiway/glint`）以及本地手册。你可以先不做修改直接运行，
+体验多仓库门户效果。
 :::
 
-## 1. 克隆并安装
+### 1. 克隆并安装
 
 ```bash
 git clone https://github.com/siiway/vellum.git
-cd vellum/app
+cd vellum
 bun install
 ```
 
-## 2. 本地开发
+### 2. 本地开发
 
 ```bash
 bun run dev
 ```
 
-这条命令会先跑完整构建（`bun run build`：先构建客户端 bundle，再把所有仓库
-的每个页面渲染到 `dist/site`），然后启动 `wrangler dev` 监听
-`http://127.0.0.1:8787`。它以与生产环境相同的方式提供 `dist/site`，
-包括重定向和 404 页面。
+这条命令会先构建 `@siiway/vellum` 工作区包，再在 `app/` 中启动带实时重载的
+`vellum dev`（首次启动会把尚未克隆的 GitHub 仓库克隆到 `app/.sources/`）。
 
-构建不会监听文件变化。修改之后，在另一个终端里重新构建，`wrangler dev`
-会继续提供服务：
+如果同时在开发 Vellum 引擎代码（`packages/vellum/src/`），可在仓库根目录运行：
 
-| 你修改了                             | 运行                             |
-| ------------------------------------ | -------------------------------- |
-| React 代码（`src/web/`）             | `bun run build`                  |
-| 本地文档、配置或渲染器               | `bun run build:pages --no-fetch` |
-| 什么都没改，只想拿到文档仓库的新提交 | `bun run update`                 |
+| 你修改了                                  | 运行                         |
+| ----------------------------------------- | ---------------------------- |
+| 本地文档或 `app/vellum.config.json`       | `bun run dev` 中自动热重载   |
+| 引擎包代码（`packages/vellum/src/`）      | `bun run build:pkg`          |
+| 完整静态站点构建（`app/dist/site`）       | `bun run build`              |
+| 什么都没改，只想拉取文档仓库的新提交      | `bun run --cwd app update`   |
 
-`--no-fetch` 复用已经克隆到 `.sources/` 下的仓库，不再重新拉取。还没有克隆的仓库，或因为改了 `owner` 或 `repo` 而留着另一个仓库克隆的，仍会被克隆。
+传入 `--no-fetch`（`vellum build --no-fetch` 或 `vellum dev --no-fetch`）
+可复用 `.sources/` 中已有的仓库克隆，不再重新拉取。
 
-## 3. 配置你的仓库
+### 3. 配置你的仓库
 
-打开 [`vellum.config.json`](./configuration)，把自带的示例替换为你自己的。
-一条最简的仓库配置长这样：
+打开 [`app/vellum.config.json`](./configuration)（或新建使用 `defineConfig` 的
+`vellum.config.ts`），把自带的示例替换为你自己的。一条最简的仓库配置长这样：
 
 # [GitHub 源](#tab/github)
 
@@ -89,7 +128,7 @@ bun run dev
 
 完整对比和其它配置项见 [数据源](./sources)。
 
-## 4. 写一个页面
+### 4. 写一个页面
 
 新建 `docs/index.md`（或 `local-docs/my-docs/index.md`）：
 
@@ -113,43 +152,39 @@ flowchart LR
 ```
 ````
 
-重新构建并刷新——页面就在 `/{prefix}/my-docs`，位于语言的 URL 前缀下（自带配置下是 `/en-US/my-docs`）。
+单仓库模式下页面位于 `/`；多仓库模式下位于 `/{prefix}/my-docs`（自带配置下是 `/en-US/my-docs`）。
 
-## 5. 部署
+### 5. 部署
 
-准备好推到 Cloudflare 时：
+将 `dist/site` 上传到任意静态托管平台，或在自带的 `app/` 门户中部署到 Cloudflare Workers：
 
 ```bash
-bun run deploy
+bun run build
+bun run --cwd app deploy
 ```
 
-`bun run deploy` 会先跑完整构建，再执行 `wrangler deploy`，把 `dist/site`
-作为静态资源上传。结束后你会看到一个
-`https://vellum.<你的-subdomain>.workers.dev` 形式的 URL。
-
-::: tip 保持内容最新
-一次部署是文档仓库的一个快照。要拿到之后的提交，运行
-`bun run update && wrangler deploy`，或者交给 **Update content** 工作流。
-详见 [更新内容](./updating-content)。
+::: tip 保持多仓库内容最新
+一次部署是文档仓库的一个快照。要获取之后的提交，运行 `vellum update` 并重新部署，
+或者交给 **Update content** 工作流。详见 [更新内容](./updating-content)。
 :::
 
 ## 各数据源支持的功能
 
-| 功能                    | GitHub 源 | 本地源 |
-| ----------------------- | :-------: | :----: |
-| Markdown 渲染           |     ✓     |   ✓    |
-| 侧边栏发现              |     ✓     |   ✓    |
-| 搜索索引                |     ✓     |   ✓    |
-| OPS 扩展                |     ✓     |   ✓    |
-| 通过 Kroki 渲染 Mermaid |     ✓     |   ✓    |
-| 数学公式（MathJax）     |     ✓     |   ✓    |
-| xref 解析               |     ✓     |   ✓    |
-| "最近更新" 页脚         |     ✓     |   —    |
-| 在 GitHub 上编辑按钮    |     ✓     |   —    |
-| 增量更新                |     ✓     |   —    |
+| 功能                         | GitHub 源 | 本地源 |
+| ---------------------------- | :-------: | :----: |
+| Markdown 渲染                |     ✓     |   ✓    |
+| 侧边栏发现                   |     ✓     |   ✓    |
+| 搜索索引                     |     ✓     |   ✓    |
+| OPS 扩展                     |     ✓     |   ✓    |
+| Mermaid（浏览器/Kroki）      |     ✓     |   ✓    |
+| 数学公式（MathJax）          |     ✓     |   ✓    |
+| xref 解析                    |     ✓     |   ✓    |
+| "最近更新" 页脚              |     ✓     |   ✓¹   |
+| 在 GitHub 上编辑按钮         |     ✓     |   ✓²   |
+| 增量更新                     |     ✓     |   —    |
 
-本地仓库没有"最近更新"和编辑链接的功能，因为构建时没有它们自己的提交历史
-可查；它们随本仓库一起变更，所以要通过部署（而不是增量更新）发布修改。
+¹ 当本地文档位于 git 仓库内时会自动读取提交时间（可通过 `site.lastUpdated: false` 关闭）。
+² 配置 `editLinkPattern`（单仓库模式在顶层配置，或多仓库模式在仓库项上配置）即可为本地源显示编辑链接。
 
 ## 下一步
 
