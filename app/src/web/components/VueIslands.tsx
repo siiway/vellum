@@ -10,6 +10,7 @@
 import { useEffect, useRef } from "react";
 import { useVellum } from "../context";
 import { vueComponentPath } from "../../shared/paths";
+import { isUnsafePropKey } from "../../shared/url";
 import { format } from "../../shared/i18n";
 
 interface MountedIsland {
@@ -20,9 +21,18 @@ interface MountedIsland {
 export function VueIslands() {
   const { data, theme, t } = useVellum();
   const mountedRef = useRef<MountedIsland[]>([]);
+  // Keep a reactive Vue ref for `isDark` so toggling light/dark theme updates
+  // mounted Vue islands in place instead of unmounting them and wiping state.
+  const isDarkRef = useRef<{ value: boolean } | null>(null);
+  const initialDarkRef = useRef(theme === "dark");
   const components = data.repoComponents ?? [];
   const repoSlug = data.route.repoSlug;
   const locale = data.route.localeCode;
+
+  useEffect(() => {
+    initialDarkRef.current = theme === "dark";
+    if (isDarkRef.current) isDarkRef.current.value = theme === "dark";
+  }, [theme]);
 
   useEffect(() => {
     // Nothing to do if the page can't have islands: they're a repo's.
@@ -49,13 +59,15 @@ export function VueIslands() {
       const { createApp, h, ref } = vueMod;
       const { loadModule } = loaderMod;
 
+      const darkRef = ref(initialDarkRef.current);
+      isDarkRef.current = darkRef;
+
       // Shim for `import { useData } from "vitepress"`. Returns the bits Vue
       // components commonly need; expand if components reach for more.
       const vitepressShim = {
         useData: () => ({
           lang: ref(locale),
-          // Approximate site/theme reactive — read-only refs are fine for most uses.
-          isDark: ref(theme === "dark"),
+          isDark: darkRef,
           site: ref({ base: `/${repoSlug}/`, lang: locale }),
           theme: ref({}),
           page: ref({}),
@@ -131,6 +143,7 @@ export function VueIslands() {
 
     return () => {
       cancelled = true;
+      isDarkRef.current = null;
       // Tear down everything we mounted on this page so the next page starts
       // clean — Vue's reactivity outlives the DOM node otherwise.
       const islands = mountedRef.current;
@@ -143,8 +156,9 @@ export function VueIslands() {
       document.querySelectorAll("[data-vue-island-style]").forEach((s) => s.remove());
     };
     // `data.page` changes drive remounts after client-side navigations.
+    // Theme changes update `isDarkRef` in place via the separate effect above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.page, theme, locale, components.length]);
+  }, [data.page, locale, components.length]);
 
   return null;
 }
@@ -190,6 +204,7 @@ function parseAttrs(src: string): Record<string, unknown> {
   let m: RegExpExecArray | null;
   while ((m = re.exec(src)) !== null) {
     const key = m[1]!;
+    if (isUnsafePropKey(key)) continue;
     const value = m[2] ?? m[3] ?? m[4];
     if (value === undefined) {
       out[key] = true;

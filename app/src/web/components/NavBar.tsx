@@ -5,6 +5,7 @@ import {
   Menu,
   MenuDivider,
   MenuItem,
+  MenuItemLink,
   MenuList,
   MenuPopover,
   MenuTrigger,
@@ -32,6 +33,7 @@ import {
 import { useEffect, useState } from "react";
 import { useVellum, type ThemeMode } from "../context";
 import { canonicalHref } from "../../shared/paths";
+import { isSafeHref } from "../../shared/url";
 import { localeSourcePrefix, type NavItem } from "../../shared/types";
 import { getSocialIconSvg, defaultSocialLabel } from "./SocialIcons";
 import { Segmented } from "./Segmented";
@@ -108,6 +110,12 @@ const useStyles = makeStyles({
   menuBtn: {
     display: "none",
     "@media (max-width: 960px)": { display: "inline-flex" },
+  },
+  // On layouts without a sidebar, only show the menu button below 720px where
+  // the horizontal navLinks row hides.
+  menuBtnNavOnly: {
+    display: "none",
+    "@media (max-width: 720px)": { display: "inline-flex" },
   },
   logo: {
     width: "24px",
@@ -258,14 +266,16 @@ const useStyles = makeStyles({
 export interface NavBarProps {
   onOpenSearch: () => void;
   // When set, NavBar renders a hamburger button that calls this — used to
-  // open the mobile sidebar Drawer on narrow viewports. Layout passes
-  // `undefined` for layouts that don't have a sidebar (home, search).
+  // open the mobile Drawer on narrow viewports.
   onOpenSidebar?: () => void;
+  // "sidebar" shows the hamburger below 960px; "nav" shows it only below 720px
+  // (for layouts with top nav links but no sidebar).
+  mobileMenuMode?: "sidebar" | "nav";
 }
 
-export function NavBar({ onOpenSearch, onOpenSidebar }: NavBarProps) {
+export function NavBar({ onOpenSearch, onOpenSidebar, mobileMenuMode = "sidebar" }: NavBarProps) {
   const styles = useStyles();
-  const { data, navigate, t } = useVellum();
+  const { data, t } = useVellum();
   const { site } = data.config;
   // SSR renders "Ctrl K"; the platform is only known in the browser.
   const [isMac, setIsMac] = useState(false);
@@ -351,15 +361,16 @@ export function NavBar({ onOpenSearch, onOpenSidebar }: NavBarProps) {
                   <MenuList>
                     {item.items.map((sub) => {
                       const isExternal = sub.link && /^[a-z]+:\/\//i.test(sub.link);
-                      return (
-                        <MenuItem
+                      return sub.link ? (
+                        <MenuItemLink
                           key={sub.text}
-                          onClick={() => {
-                            if (!sub.link) return;
-                            if (isExternal) window.open(sub.link, "_blank", "noopener,noreferrer");
-                            else navigate(sub.link);
-                          }}
+                          href={sub.link}
+                          {...(isExternal ? { target: "_blank", rel: "noopener noreferrer" } : {})}
                         >
+                          {sub.text}
+                        </MenuItemLink>
+                      ) : (
+                        <MenuItem key={sub.text} disabled>
                           {sub.text}
                         </MenuItem>
                       );
@@ -391,7 +402,7 @@ export function NavBar({ onOpenSearch, onOpenSidebar }: NavBarProps) {
             display rule because FluentUI's Button enforces its own
             `display: inline-flex` at our class's specificity. */}
         {onOpenSidebar && (
-          <span className={styles.menuBtn}>
+          <span className={mobileMenuMode === "nav" ? styles.menuBtnNavOnly : styles.menuBtn}>
             <Button
               appearance="subtle"
               icon={<Navigation20Regular />}
@@ -484,6 +495,7 @@ function SocialLinks() {
   return (
     <div className={styles.socials} role="group" aria-label={t("ui.socialLinks")}>
       {links.map((l, i) => {
+        if (!isSafeHref(l.link)) return null;
         const label = l.ariaLabel ?? defaultSocialLabel(l.icon) ?? t("ui.externalLink");
         const svg = getSocialIconSvg(l.icon);
         return (

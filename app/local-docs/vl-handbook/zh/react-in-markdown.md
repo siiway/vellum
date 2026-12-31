@@ -247,7 +247,7 @@ export default function Feedback() {
 ## Vue 组件
 
 为 VitePress 编写的文档仓库，可以继续使用它在文档根下
-`.vitepress/theme/index.ts` 中注册的 Vue 组件：
+`.vitepress/theme/index.{mts,ts,mjs,js}` 中注册的 Vue 组件：
 
 ```ts
 // .vitepress/theme/index.ts

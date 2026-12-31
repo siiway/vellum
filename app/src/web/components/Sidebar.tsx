@@ -1,6 +1,7 @@
 import { Link, mergeClasses, tokens, Text } from "@fluentui/react-components";
+import { ChevronDown12Regular, ChevronRight12Regular } from "@fluentui/react-icons";
 import { makeStyles } from "../css";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SidebarGroup, SidebarItem } from "../../shared/types";
 import { useVellum } from "../context";
 
@@ -30,13 +31,29 @@ const useStyles = makeStyles({
     marginBottom: "6px",
   },
   groupHeader: {
-    display: "block",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    width: "100%",
     padding: "16px 10px 6px",
     margin: 0,
     fontSize: "12px",
     fontWeight: tokens.fontWeightRegular,
     lineHeight: "16px",
     color: tokens.colorNeutralForeground3,
+    background: "transparent",
+    border: "none",
+    textAlign: "left",
+    fontFamily: "inherit",
+  },
+  groupToggle: {
+    cursor: "pointer",
+    borderRadius: tokens.borderRadiusSmall,
+    "&:hover": { color: tokens.colorNeutralForeground1 },
+    ":focus-visible": {
+      outline: `2px solid ${tokens.colorStrokeFocus2}`,
+      outlineOffset: "-2px",
+    },
   },
   groupFirst: {
     paddingTop: "6px",
@@ -79,9 +96,17 @@ const useStyles = makeStyles({
     flexDirection: "column",
     gap: "1px",
   },
-  branch: {
+  branchRow: {
     display: "flex",
     alignItems: "center",
+    gap: "2px",
+  },
+  branch: {
+    flex: 1,
+    minWidth: 0,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
     minHeight: "32px",
     paddingInline: "10px",
     paddingBlock: "6px",
@@ -90,6 +115,32 @@ const useStyles = makeStyles({
     lineHeight: "18px",
     fontWeight: tokens.fontWeightMedium,
     color: tokens.colorNeutralForeground1,
+    background: "transparent",
+    border: "none",
+    textAlign: "left",
+    fontFamily: "inherit",
+    borderRadius: tokens.borderRadiusMedium,
+  },
+  branchChevron: {
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    width: "24px",
+    height: "24px",
+    flexShrink: 0,
+    border: "none",
+    borderRadius: tokens.borderRadiusSmall,
+    background: "transparent",
+    color: tokens.colorNeutralForeground3,
+    cursor: "pointer",
+    "&:hover": {
+      backgroundColor: tokens.colorNeutralBackground3,
+      color: tokens.colorNeutralForeground1,
+    },
+    ":focus-visible": {
+      outline: `2px solid ${tokens.colorStrokeFocus2}`,
+      outlineOffset: "-2px",
+    },
   },
   list: { display: "flex", flexDirection: "column", gap: "1px" },
 });
@@ -110,7 +161,7 @@ export function Sidebar({
   const containerRef = useRef<HTMLElement>(null);
 
   // After every navigation, scroll the active item into view so the user can see
-  // where they are in the tree. `nearest` prevents jumpiness when it's already visible.
+  // where they are in the tree.
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -127,28 +178,73 @@ export function Sidebar({
   return (
     <aside ref={containerRef} className={rootClass} aria-label={t("ui.nav.sidebar")}>
       {groups.map((group, gi) => (
-        <section key={group.text} className={styles.group}>
-          {group.text && (
-            <Text
-              className={mergeClasses(styles.groupHeader, gi === 0 && styles.groupFirst)}
-              as="h2"
-            >
-              {group.text}
-            </Text>
-          )}
-          <div className={styles.list}>
-            {group.items.map((item) => (
-              <Item
-                key={item.link ?? item.text}
-                item={item}
-                currentUrl={currentUrl}
-                styles={styles}
-              />
-            ))}
-          </div>
-        </section>
+        <GroupSection
+          key={`${group.text}-${gi}`}
+          group={group}
+          isFirst={gi === 0}
+          currentUrl={currentUrl}
+          styles={styles}
+        />
       ))}
     </aside>
+  );
+}
+
+function GroupSection({
+  group,
+  isFirst,
+  currentUrl,
+  styles,
+}: {
+  group: SidebarGroup;
+  isFirst: boolean;
+  currentUrl: string;
+  styles: ReturnType<typeof useStyles>;
+}) {
+  const collapsible = group.collapsed !== undefined && !!group.text;
+  const containsActive = hasActiveItem(group.items, currentUrl);
+  const [toggled, setToggled] = useState<{ open: boolean; url: string } | null>(null);
+  const open =
+    toggled && (toggled.url === currentUrl || !containsActive)
+      ? toggled.open
+      : !group.collapsed || containsActive;
+  const toggle = () => setToggled({ open: !open, url: currentUrl });
+
+  return (
+    <section className={styles.group}>
+      {group.text &&
+        (collapsible ? (
+          <button
+            type="button"
+            className={mergeClasses(
+              styles.groupHeader,
+              styles.groupToggle,
+              isFirst && styles.groupFirst,
+            )}
+            aria-expanded={open}
+            onClick={toggle}
+          >
+            <span>{group.text}</span>
+            {open ? <ChevronDown12Regular /> : <ChevronRight12Regular />}
+          </button>
+        ) : (
+          <Text className={mergeClasses(styles.groupHeader, isFirst && styles.groupFirst)} as="h2">
+            {group.text}
+          </Text>
+        ))}
+      {(!collapsible || open) && (
+        <div className={styles.list}>
+          {group.items.map((item) => (
+            <Item
+              key={item.link ?? item.text}
+              item={item}
+              currentUrl={currentUrl}
+              styles={styles}
+            />
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -161,40 +257,85 @@ function Item({
   currentUrl: string;
   styles: ReturnType<typeof useStyles>;
 }) {
-  if (item.items?.length) {
+  const { t } = useVellum();
+  const hasChildren = !!item.items?.length;
+  const collapsible = hasChildren && item.collapsed !== undefined;
+  const selfActive = !!item.link && pathEq(item.link, currentUrl);
+  const containsActive = selfActive || (item.items ? hasActiveItem(item.items, currentUrl) : false);
+  const [toggled, setToggled] = useState<{ open: boolean; url: string } | null>(null);
+  const open =
+    toggled && (toggled.url === currentUrl || !containsActive)
+      ? toggled.open
+      : !item.collapsed || containsActive;
+  const toggle = () => setToggled({ open: !open, url: currentUrl });
+
+  if (hasChildren) {
     return (
       <div>
-        {item.link ? (
-          <Link
-            href={item.link}
-            appearance="subtle"
-            className={mergeClasses(styles.link, styles.branch)}
-          >
-            {item.text}
-          </Link>
-        ) : (
-          <div className={styles.branch}>{item.text}</div>
-        )}
-        <div className={styles.nested}>
-          {item.items.map((sub) => (
-            <Item key={sub.link ?? sub.text} item={sub} currentUrl={currentUrl} styles={styles} />
-          ))}
+        <div className={styles.branchRow}>
+          {item.link ? (
+            <Link
+              href={item.link}
+              appearance="subtle"
+              data-vellum-active={selfActive || undefined}
+              className={mergeClasses(styles.link, styles.branch, selfActive && styles.active)}
+            >
+              {item.text}
+            </Link>
+          ) : collapsible ? (
+            <button
+              type="button"
+              className={mergeClasses(styles.branch, styles.groupToggle)}
+              aria-expanded={open}
+              onClick={toggle}
+            >
+              <span>{item.text}</span>
+              {open ? <ChevronDown12Regular /> : <ChevronRight12Regular />}
+            </button>
+          ) : (
+            <div className={styles.branch}>{item.text}</div>
+          )}
+          {item.link && collapsible && (
+            <button
+              type="button"
+              className={styles.branchChevron}
+              aria-expanded={open}
+              aria-label={open ? t("ui.sidebar.collapse") : t("ui.sidebar.expand")}
+              onClick={toggle}
+            >
+              {open ? <ChevronDown12Regular /> : <ChevronRight12Regular />}
+            </button>
+          )}
         </div>
+        {(!collapsible || open) && (
+          <div className={styles.nested}>
+            {item.items!.map((sub) => (
+              <Item key={sub.link ?? sub.text} item={sub} currentUrl={currentUrl} styles={styles} />
+            ))}
+          </div>
+        )}
       </div>
     );
   }
   if (!item.link) return null;
-  const isActive = pathEq(item.link, currentUrl);
   return (
     <Link
       href={item.link}
       appearance="subtle"
-      data-vellum-active={isActive || undefined}
-      className={mergeClasses(styles.link, isActive && styles.active)}
+      data-vellum-active={selfActive || undefined}
+      className={mergeClasses(styles.link, selfActive && styles.active)}
     >
       {item.text}
     </Link>
   );
+}
+
+function hasActiveItem(items: SidebarItem[], currentUrl: string): boolean {
+  for (const item of items) {
+    if (item.link && pathEq(item.link, currentUrl)) return true;
+    if (item.items && hasActiveItem(item.items, currentUrl)) return true;
+  }
+  return false;
 }
 
 function pathEq(a: string, b: string): boolean {

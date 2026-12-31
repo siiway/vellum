@@ -7,6 +7,13 @@
 import type MarkdownItDefault from "markdown-it";
 type Token = NonNullable<ReturnType<MarkdownItDefault["parse"]>[number]>;
 import { walkBlocks, type Block, type Inline, type MarkdownAst } from "../../shared/markdown";
+import {
+  isSafeAsProp,
+  isSafeEmbedSrc,
+  isSafeHref,
+  isSafeImageSrc,
+  isUnsafePropKey,
+} from "../../shared/url";
 import { highlightCode } from "./highlight";
 // The htmlparser2-based parser, as in src/web/htmlParser.ts.
 import htmlToDOM from "html-dom-parser/lib/server/html-to-dom";
@@ -242,7 +249,8 @@ function spliceIncludes(blocks: Block[], entries: Map<string, IncludePlaceholder
     }
     // Recurse into containers.
     if (b.type === "blockquote" || b.type === "callout") spliceIncludes(b.children, entries);
-    else if (b.type === "list") b.items.forEach((it) => spliceIncludes(it.children, entries));
+    else if (b.type === "list" || b.type === "footnotes")
+      b.items.forEach((it) => spliceIncludes(it.children, entries));
     else if (
       b.type === "opsRow" ||
       b.type === "opsColumn" ||
@@ -390,10 +398,41 @@ function parseBlocks(
     }
 
     if (tok.type === "paragraph_open") {
-      const inline = tokens[i + 1]!;
-      const children = inline.children ? inlinesFromTokens(inline.children, opts) : [];
+      const closeIdx = findMatchingClose(tokens, i, "paragraph_open", "paragraph_close", end);
+      const children: Inline[] = [];
+      for (let k = i + 1; k < closeIdx; k++) {
+        const sub = tokens[k]!;
+        if (sub.type === "inline" && sub.children) {
+          children.push(...inlinesFromTokens(sub.children, opts));
+        } else if (sub.type === "footnote_anchor") {
+          const m = (sub.meta ?? {}) as { id?: number; subId?: number };
+          children.push({
+            type: "footnoteBackref",
+            id: m.id ?? 0,
+            subId: m.subId ?? 0,
+          });
+        }
+      }
       blocks.push({ type: "paragraph", children });
-      i += 3;
+      i = closeIdx + 1;
+      continue;
+    }
+
+    // Standalone block-level footnote back-references emitted by
+    // markdown-it-footnote when a footnote ends with a non-paragraph block
+    // (such as a code fence or list).
+    if (tok.type === "footnote_anchor") {
+      const backrefs: Inline[] = [];
+      while (i < end && tokens[i]!.type === "footnote_anchor") {
+        const m = (tokens[i]!.meta ?? {}) as { id?: number; subId?: number };
+        backrefs.push({
+          type: "footnoteBackref",
+          id: m.id ?? 0,
+          subId: m.subId ?? 0,
+        });
+        i++;
+      }
+      blocks.push({ type: "paragraph", children: backrefs });
       continue;
     }
 
@@ -603,25 +642,32 @@ function parseBlocks(
     // OPS triple-colon self-closing leaves.
     if (tok.type === "ops_image") {
       const m = (tok.meta ?? {}) as Record<string, string>;
-      blocks.push({
-        type: "opsImage",
-        src: opts.rewriteImage ? opts.rewriteImage(m.source ?? "") : (m.source ?? ""),
-        alt: m["alt-text"] ?? m.alt ?? "",
-        kind: (m.type as "content" | "icon" | "complex" | undefined) ?? "content",
-        lightbox: m.lightbox || undefined,
-        border: m.border === "true" ? true : m.border === "false" ? false : undefined,
-        caption: undefined,
-      });
+      const src = opts.rewriteImage ? opts.rewriteImage(m.source ?? "") : (m.source ?? "");
+      if (isSafeImageSrc(src)) {
+        const lightbox = m.lightbox && isSafeHref(m.lightbox) ? m.lightbox : undefined;
+        blocks.push({
+          type: "opsImage",
+          src,
+          alt: m["alt-text"] ?? m.alt ?? "",
+          kind: (m.type as "content" | "icon" | "complex" | undefined) ?? "content",
+          lightbox,
+          border: m.border === "true" ? true : m.border === "false" ? false : undefined,
+          caption: m.caption || undefined,
+        });
+      }
       i++;
       continue;
     }
     if (tok.type === "ops_video") {
       const m = (tok.meta ?? {}) as Record<string, string>;
-      blocks.push({
-        type: "opsVideo",
-        src: m.source ?? "",
-        title: m.title || undefined,
-      });
+      const src = m.source ?? "";
+      if (isSafeEmbedSrc(src)) {
+        blocks.push({
+          type: "opsVideo",
+          src,
+          title: m.title || undefined,
+        });
+      }
       i++;
       continue;
     }
@@ -753,6 +799,47 @@ function parseBlocks(
       continue;
     }
 
+    // Footnotes section emitted by markdown-it-footnote.
+    if (tok.type === "footnote_block_open") {
+      const closeIdx = findMatchingClose(
+        tokens,
+        i,
+        "footnote_block_open",
+        "footnote_block_close",
+        end,
+      );
+      const items: Array<{ id: number; label: string; children: Block[] }> = [];
+      let j = i + 1;
+      while (j < closeIdx) {
+        const ft = tokens[j]!;
+        if (ft.type === "footnote_open") {
+          const itemEnd = findMatchingClose(tokens, j, "footnote_open", "footnote_close", closeIdx);
+          const meta = (ft.meta ?? {}) as { id?: number; label?: string };
+          const inner = parseBlocks(
+            tokens,
+            j + 1,
+            itemEnd,
+            fences,
+            mermaidBlocks,
+            includes,
+            codeIncludes,
+            opts,
+          ).blocks;
+          items.push({
+            id: meta.id ?? items.length,
+            label: meta.label ?? String((meta.id ?? items.length) + 1),
+            children: inner,
+          });
+          j = itemEnd + 1;
+        } else {
+          j++;
+        }
+      }
+      if (items.length) blocks.push({ type: "footnotes", items });
+      i = closeIdx + 1;
+      continue;
+    }
+
     if (tok.type === "html_block") {
       // Detect the GFM-alerts rewrite that emits a callout open div.
       const alertOpen = tok.content.match(
@@ -761,14 +848,19 @@ function parseBlocks(
       if (alertOpen) {
         const kind = alertOpen[1]!.toLowerCase();
         if (CALLOUT_KINDS.has(kind as CalloutKind)) {
-          // Find the matching </div> close marker.
+          // Find the matching </div> close marker, tracking nested callouts
+          // and raw `<div>` blocks so an inner `</div>` never closes early.
           let depth = 1,
             k = i + 1;
           for (; k < end; k++) {
             const tk = tokens[k]!;
-            if (tk.type === "html_block" && tk.content.trim() === "</div>") {
+            if (tk.type !== "html_block") continue;
+            const trimmed = tk.content.trim();
+            if (trimmed === "</div>") {
               depth--;
               if (depth === 0) break;
+            } else if (/^<div\b/i.test(trimmed) && !/<\/div\s*>$/i.test(trimmed)) {
+              depth++;
             }
           }
           const inner = parseBlocks(
@@ -902,11 +994,13 @@ function inlinesFromTokens(tokens: Token[], opts: AstBuildOptions): Inline[] {
       case "link_open": {
         const href = t.attrGet("href") ?? "";
         const title = t.attrGet("title") ?? undefined;
+        const rewritten = rewriteHref(href, opts);
+        const safeHref = isSafeHref(rewritten) ? rewritten : "";
         top.push({
           type: "link",
-          href: rewriteHref(href, opts),
+          href: safeHref,
           title,
-          external: isExternal(href),
+          external: safeHref ? isExternal(safeHref) : false,
           children: [],
         });
         stack.push((top[top.length - 1] as Extract<Inline, { type: "link" }>).children);
@@ -920,7 +1014,11 @@ function inlinesFromTokens(tokens: Token[], opts: AstBuildOptions): Inline[] {
         const alt = t.children?.map((c: Token) => c.content).join("") ?? "";
         const title = t.attrGet("title") ?? undefined;
         const finalSrc = opts.rewriteImage ? opts.rewriteImage(src) : src;
-        top.push({ type: "image", src: finalSrc, alt, title });
+        if (isSafeImageSrc(finalSrc)) {
+          top.push({ type: "image", src: finalSrc, alt, title });
+        } else if (alt) {
+          top.push({ type: "text", value: alt });
+        }
         break;
       }
       case "html_inline": {
@@ -931,9 +1029,14 @@ function inlinesFromTokens(tokens: Token[], opts: AstBuildOptions): Inline[] {
         // (open / text / close); we use the same children-stack the bold/em
         // handlers use to nest the text under the component.
         const content = t.content;
-        if (/^<script(?=[\s/>])/i.test(content)) {
+        if ((t.meta as { vellumMath?: boolean } | null)?.vellumMath === true) {
+          top.push({ type: "html", value: content });
+          break;
+        }
+        if (/^<(?:script|style)(?=[\s/>])/i.test(content)) {
+          const tag = /^<style/i.test(content) ? "style" : "script";
           // Dropped with its body, which markdown-it made into text tokens.
-          while (i + 1 < tokens.length && !isScriptClose(tokens[i + 1]!)) i++;
+          while (i + 1 < tokens.length && !isTagClose(tokens[i + 1]!, tag)) i++;
           i++;
           break;
         }
@@ -978,26 +1081,45 @@ function inlinesFromTokens(tokens: Token[], opts: AstBuildOptions): Inline[] {
         if (
           tagOpen &&
           !NOT_PAIRED.has(tagOpen[1]!) &&
+          !BLOCKED_INLINE_TAGS.has(tagOpen[1]!) &&
           !tagOpen[2]!.trimEnd().endsWith("/") &&
           hasInlineClose(tokens, i, tagOpen[1]!)
         ) {
-          const attrs = parseRawAttrs(content);
-          if (tagOpen[1] === "a" && attrs.href) attrs.href = rewriteHref(attrs.href, opts);
+          const attrs = parseRawAttrs(content, tagOpen[1]!);
+          if (tagOpen[1] === "a" && attrs.href) {
+            const rewritten = rewriteHref(attrs.href, opts);
+            if (isSafeHref(rewritten)) attrs.href = rewritten;
+            else delete attrs.href;
+          }
           const node: Inline = { type: "element", tag: tagOpen[1]!, attrs, children: [] };
           top.push(node);
           stack.push(node.children);
           break;
         }
         const tagClose = content.match(/^<\/([a-z][a-z0-9-]*)\s*>$/);
-        if (tagClose && stack.length > 1) {
-          const parent = parentOfTop(stack, out);
-          if (parent?.type === "element" && parent.tag === tagClose[1]) {
-            stack.pop();
-            break;
+        if (tagClose) {
+          if (BLOCKED_INLINE_TAGS.has(tagClose[1]!)) break;
+          if (stack.length > 1) {
+            const parent = parentOfTop(stack, out);
+            if (parent?.type === "element" && parent.tag === tagClose[1]) {
+              stack.pop();
+              break;
+            }
           }
         }
         const html = dropScripts(content);
-        if (html) top.push({ type: "html", value: html });
+        if (!html) break;
+        if (/^<img(?=[\s/>])/i.test(html)) {
+          top.push({
+            type: "element",
+            tag: "img",
+            attrs: parseRawAttrs(html, "img"),
+            children: [],
+          });
+          break;
+        }
+        const sanitized = sanitizeInlineHtmlTag(html);
+        if (sanitized) top.push({ type: "html", value: sanitized });
         break;
       }
       case "ops_xref": {
@@ -1008,6 +1130,25 @@ function inlinesFromTokens(tokens: Token[], opts: AstBuildOptions): Inline[] {
           target: m.target,
           href: resolved?.href,
           display: m.display ?? resolved?.name,
+        });
+        break;
+      }
+      case "footnote_ref": {
+        const m = (t.meta ?? {}) as { id?: number; subId?: number; label?: string };
+        top.push({
+          type: "footnoteRef",
+          id: m.id ?? 0,
+          subId: m.subId ?? 0,
+          label: m.label ?? String((m.id ?? 0) + 1),
+        });
+        break;
+      }
+      case "footnote_anchor": {
+        const m = (t.meta ?? {}) as { id?: number; subId?: number };
+        top.push({
+          type: "footnoteBackref",
+          id: m.id ?? 0,
+          subId: m.subId ?? 0,
         });
         break;
       }
@@ -1042,14 +1183,24 @@ function parentOfTop(stack: Inline[][], root: Inline[]): Inline | null {
 // (`<script setup>` importing a .vue file), never script for the browser.
 // Kept as HTML it would throw on a full load and not run at all after
 // client navigation, so it's dropped, as VitePress drops it.
-const SCRIPT_RE = /<script(?=[\s/>])[^>]*>[\s\S]*?(?:<\/script\s*>|$)|<\/script\s*>/gi;
+const SCRIPT_RE =
+  /<script(?=[\s/>])[^>]*>[\s\S]*?(?:<\/script(?:[\s/>][^>]*)?>|$)|<\/script(?:[\s/>][^>]*)?>/gi;
 
+// Loop until fixed point so nested markers (`<scr<script></script>ipt>`)
+// cannot reassemble a `<script>` tag after a single pass.
 function dropScripts(html: string): string {
-  return html.replace(SCRIPT_RE, "");
+  let out = html;
+  for (;;) {
+    const next = out.replace(SCRIPT_RE, "");
+    if (next === out) return out;
+    out = next;
+  }
 }
 
-function isScriptClose(t: Token): boolean {
-  return t.type === "html_inline" && /^<\/script\s*>$/i.test(t.content);
+function isTagClose(t: Token, tag: "script" | "style"): boolean {
+  return (
+    t.type === "html_inline" && new RegExp(`^</${tag}(?:[\\s/>][^>]*)?>$`, "i").test(t.content)
+  );
 }
 
 function isExternal(href: string): boolean {
@@ -1091,18 +1242,85 @@ function hasInlineClose(tokens: Token[], openIdx: number, tag: string): boolean 
 
 const ATTR_RE = /([a-zA-Z_:][\w:.-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
 
+const EMBED_SRC_TAGS = new Set(["iframe", "embed", "object", "video", "audio", "source"]);
+const BLOCKED_INLINE_TAGS = new Set([
+  "script",
+  "style",
+  "meta",
+  "base",
+  "link",
+  "object",
+  "embed",
+  "applet",
+  "set",
+  "animate",
+  "animatemotion",
+  "animatetransform",
+  "mpath",
+  "handler",
+  "listener",
+  "discard",
+]);
+const SAFE_FRAGMENT_RE = /^#[^\s]*$/;
+
 // Attributes of a plain inline open tag, with character references decoded
-// (`&amp;` is `&`). Event handlers are left out: React won't set a string
-// as one.
-function parseRawAttrs(tag: string): Record<string, string> {
+// (`&amp;` is `&`). Event handlers, prototype keys, and unsafe URLs are dropped.
+function parseRawAttrs(tag: string, tagLower = ""): Record<string, string> {
   const [el] = (
     htmlToDOM as (html: string, opts?: unknown) => { attribs?: Record<string, string> }[]
   )(tag, { lowerCaseAttributeNames: false });
   const out: Record<string, string> = {};
   for (const [name, value] of Object.entries(el?.attribs ?? {})) {
-    if (!/^on/i.test(name)) out[name] = value;
+    const lower = name.toLowerCase();
+    if (
+      isUnsafePropKey(name) ||
+      lower.startsWith("on") ||
+      lower === "srcdoc" ||
+      lower === "dangerouslysetinnerhtml"
+    ) {
+      continue;
+    }
+    if (lower === "href" || lower === "xlink:href") {
+      if (tagLower === "use") {
+        if (!SAFE_FRAGMENT_RE.test(value.trim())) continue;
+      } else if (!isSafeHref(value)) {
+        continue;
+      }
+    } else if ((lower === "action" || lower === "formaction") && !isSafeHref(value)) {
+      continue;
+    }
+    if (lower === "src" || lower === "data") {
+      const ok = EMBED_SRC_TAGS.has(tagLower) ? isSafeEmbedSrc(value) : isSafeImageSrc(value);
+      if (!ok) continue;
+    }
+    out[name] = value;
   }
   return out;
+}
+
+// Re-serializes a raw inline HTML opening/self-closing tag with active tags
+// dropped and unsafe attributes stripped, leaving comments and harmless
+// closing tags untouched.
+function sanitizeInlineHtmlTag(html: string): string {
+  if (html.startsWith("<!--")) return html;
+  const closeMatch = html.match(/^<\/([a-z][a-z0-9-]*)\s*>$/i);
+  if (closeMatch) {
+    return BLOCKED_INLINE_TAGS.has(closeMatch[1]!.toLowerCase()) ? "" : html;
+  }
+  const m = html.match(/^<([a-z][a-z0-9-]*)([\s/>][\s\S]*)?>$/i);
+  if (!m) return html;
+  const tag = m[1]!.toLowerCase();
+  if (BLOCKED_INLINE_TAGS.has(tag)) return "";
+  const selfClosing = html.trimEnd().endsWith("/>");
+  const attrs = parseRawAttrs(html, tag);
+  const attrStr = Object.entries(attrs)
+    .map(([k, v]) =>
+      v === ""
+        ? ` ${k}`
+        : ` ${k}="${v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}"`,
+    )
+    .join("");
+  return selfClosing ? `<${tag}${attrStr} />` : `<${tag}${attrStr}>`;
 }
 
 // Parse attribute strings from HTML opening tags ("a=\"b\" c='d' bare"). Used
@@ -1116,6 +1334,24 @@ function parseHtmlAttrs(src: string): Record<string, unknown> {
     const key = m[1]!;
     const raw = m[2] ?? m[3] ?? m[4];
     const outKey = key === "class" ? "className" : key === "for" ? "htmlFor" : key;
+    const lower = outKey.toLowerCase();
+    if (
+      isUnsafePropKey(outKey) ||
+      lower.startsWith("on") ||
+      lower === "dangerouslysetinnerhtml" ||
+      lower === "srcdoc"
+    ) {
+      continue;
+    }
+    if (raw !== undefined) {
+      if (lower === "as" && !isSafeAsProp(raw)) continue;
+      if ((lower === "href" || lower === "action" || lower === "formaction") && !isSafeHref(raw)) {
+        continue;
+      }
+      if (lower === "src" && !isSafeImageSrc(raw)) continue;
+    } else if (lower === "as") {
+      continue;
+    }
     if (raw === undefined) out[outKey] = true;
     else if (raw === "true") out[outKey] = true;
     else if (raw === "false") out[outKey] = false;

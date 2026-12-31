@@ -30,6 +30,7 @@ import {
 } from "./ast";
 import type { OutlineNode } from "../../shared/types";
 import type { MarkdownAst } from "../../shared/markdown";
+import { isSafeHref } from "../../shared/url";
 
 export interface RenderInput {
   source: string;
@@ -71,20 +72,82 @@ export interface SourceBlock {
   map: [number, number];
 }
 
-// Walk the token stream and convert math_block / math_inline into html_block /
-// html_inline tokens whose content is the renderer's SVG output. After this
-// runs, the AST builder treats math the same as any other inlined HTML — no
-// new AST node type, no client-side math library.
-function preRenderMath(tokens: Array<Token>, md: MarkdownIt): void {
+// MathJax TeX packages minus `html` (`\href`, `\style`, `\class`, `\cssId`,
+// which emits live `javascript:` anchors) and `action` (`\toggle` / `\mathtip`,
+// which crashes MathJax's server-side liteAdaptor with `addEventListener is not
+// a function`).
+const SAFE_TEX_PACKAGES = [
+  "base",
+  "ams",
+  "amscd",
+  "bbox",
+  "boldsymbol",
+  "braket",
+  "bussproofs",
+  "cancel",
+  "cases",
+  "centernot",
+  "color",
+  "colortbl",
+  "empheq",
+  "enclose",
+  "extpfeil",
+  "gensymb",
+  "mathtools",
+  "mhchem",
+  "newcommand",
+  "noerrors",
+  "noundefined",
+  "upgreek",
+  "unicode",
+  "verb",
+  "configmacros",
+  "tagformat",
+  "textcomp",
+  "textmacros",
+];
+
+function hasMathTokens(tokens: Array<Token>): boolean {
+  for (const tok of tokens) {
+    if (tok.type === "math_block" || tok.type === "math_block_eqno") return true;
+    if (tok.children?.some((c) => c.type === "math_inline")) return true;
+    if (tok.type === "ops_tabs") {
+      const tabs = (tok.meta as { tabs?: Array<{ innerTokens: Array<Token> }> } | null)?.tabs;
+      if (tabs?.some((t) => hasMathTokens(t.innerTokens))) return true;
+    }
+  }
+  return false;
+}
+
+function createMathRenderer(): MarkdownIt {
+  const mathMd = new MarkdownIt();
+  mathMd.use(mathjax3 as MdPluginWithOptions, {
+    tex: {
+      packages: SAFE_TEX_PACKAGES,
+      maxMacros: 1000,
+      maxBuffer: 5 * 1024,
+    },
+  });
+  return mathMd;
+}
+
+function renderMathTokens(tokens: Array<Token>, mathMd: MarkdownIt): void {
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i]!;
-    if (tok.type === "math_block") {
-      const rule = md.renderer.rules.math_block;
+    if (tok.type === "math_block" || tok.type === "math_block_eqno") {
+      const rule = mathMd.renderer.rules[tok.type];
       if (rule) {
-        const html = rule(tokens, i, md.options, {}, md.renderer);
+        const html = rule(tokens, i, mathMd.options, {}, mathMd.renderer);
         tok.type = "html_block";
         tok.content = html;
         tok.block = true;
+      }
+      continue;
+    }
+    if (tok.type === "ops_tabs") {
+      const tabs = (tok.meta as { tabs?: Array<{ innerTokens: Array<Token> }> } | null)?.tabs;
+      if (tabs) {
+        for (const tab of tabs) renderMathTokens(tab.innerTokens, mathMd);
       }
       continue;
     }
@@ -92,20 +155,35 @@ function preRenderMath(tokens: Array<Token>, md: MarkdownIt): void {
       for (let j = 0; j < tok.children.length; j++) {
         const child = tok.children[j]!;
         if (child.type !== "math_inline") continue;
-        const rule = md.renderer.rules.math_inline;
+        const rule = mathMd.renderer.rules.math_inline;
         if (rule) {
-          const html = rule(tok.children, j, md.options, {}, md.renderer);
+          const html = rule(tok.children, j, mathMd.options, {}, mathMd.renderer);
           child.type = "html_inline";
           child.content = html;
+          // Mark genuine MathJax output so ast.ts trusts only build-generated
+          // inline math and never author-written `<mjx-container>` HTML.
+          child.meta = { vellumMath: true };
         }
       }
     }
   }
 }
 
+// Walk the token stream and convert math_block / math_inline into html_block /
+// html_inline tokens whose content is the renderer's SVG output. Uses a fresh
+// MathJax TeX InputJax per page (only when math is present) so `\newcommand`,
+// `\def`, and `\label` state never leaks across pages or repos.
+function preRenderMath(tokens: Array<Token>): void {
+  if (!hasMathTokens(tokens)) return;
+  renderMathTokens(tokens, createMathRenderer());
+}
+
 type Token = ReturnType<MarkdownIt["parse"]>[number];
 
-function buildMd(outlineSink: { outline: OutlineNode[] }): MarkdownIt {
+let cachedMd: MarkdownIt | null = null;
+
+function getMd(): MarkdownIt {
+  if (cachedMd) return cachedMd;
   const md = new MarkdownIt({
     html: true,
     linkify: true,
@@ -113,9 +191,14 @@ function buildMd(outlineSink: { outline: OutlineNode[] }): MarkdownIt {
     breaks: false,
   });
 
-  md.use(attrs as MdPluginWithOptions, { allowedAttributes: ["id", "class", /^data-.*/] });
+  // `@types/markdown-it@14.2.0` ships slightly divergent ESM vs CJS types
+  // (`markdown-it-attrs` and `@types/markdown-it-footnote` pull the CJS copy);
+  // cast through `unknown` so strict typecheck stays happy.
+  md.use(attrs as unknown as MdPluginWithOptions, {
+    allowedAttributes: ["id", "class", /^data-.*/],
+  });
   md.use(emoji as MdPlugin);
-  md.use(footnote as MdPlugin);
+  md.use(footnote as unknown as MdPlugin);
   md.use(taskLists as MdPluginWithOptions, { enabled: true, label: false, lineNumber: false });
   // MathJax: renders $inline$ and $$display$$ to inline SVG at parse time so
   // the client doesn't need a math library. Output is HTML, which the AST
@@ -134,8 +217,9 @@ function buildMd(outlineSink: { outline: OutlineNode[] }): MarkdownIt {
   applyOpsTabs(md);
   applyOpsIncludes(md);
   applyOpsXref(md);
-  applyAnchorsAndOutline(md, outlineSink);
+  applyAnchorsAndOutline(md);
 
+  cachedMd = md;
   return md;
 }
 
@@ -248,7 +332,10 @@ export function normalizeInternal(href: string, c: LinkContext): string {
 // Inline-only MD instance for frontmatter fields like hero.text, hero.tagline, and
 // feature.details. We don't want block parsing (headings, lists) inside a card title,
 // just basic inline formatting — code spans, emphasis, links, emoji.
-function buildInlineMd(): MarkdownIt {
+let cachedInlineMd: MarkdownIt | null = null;
+
+function getInlineMd(): MarkdownIt {
+  if (cachedInlineMd) return cachedInlineMd;
   const md = new MarkdownIt({
     html: false,
     linkify: true,
@@ -256,6 +343,7 @@ function buildInlineMd(): MarkdownIt {
     breaks: false,
   });
   md.use(emoji as MdPlugin);
+  cachedInlineMd = md;
   return md;
 }
 
@@ -268,10 +356,10 @@ function renderInline(
   const html = md.renderInline(value);
   // Rewrite internal hrefs the same way the body renderer does, so a frontmatter
   // link like /getting-started lands inside the right repo.
-  return html.replace(
-    /href="([^"]+)"/g,
-    (_, h) => `href="${escapeAttr(normalizeInternal(h, linkContext))}"`,
-  );
+  return html.replace(/href="([^"]+)"/g, (_, h: string) => {
+    const rewritten = normalizeInternal(h, linkContext);
+    return isSafeHref(rewritten) ? `href="${escapeAttr(rewritten)}"` : "";
+  });
 }
 
 function escapeAttr(s: string): string {
@@ -284,7 +372,7 @@ function escapeAttr(s: string): string {
 // `ms-learn` layout (hero + getStarted/products/roles/resources sections).
 // Fields not present are left alone; non-string values are ignored.
 function processHomeFrontmatter(front: Record<string, unknown>, linkContext: LinkContext): void {
-  const md = buildInlineMd();
+  const md = getInlineMd();
   const inline = (v: unknown) => renderInline(md, v, linkContext);
   const applyKeys = (obj: Record<string, unknown> | undefined, keys: readonly string[]) => {
     if (!obj || typeof obj !== "object") return;
@@ -337,11 +425,21 @@ export async function renderMarkdown(input: RenderInput): Promise<RenderOutput> 
   const front = parsed.data as Record<string, unknown>;
   const body = parsed.content;
 
+  // Read plain hero strings BEFORE processHomeFrontmatter renders inline
+  // markdown into them, so `<title>` and `<meta name="description">` never
+  // receive HTML tags or double-escaped entities.
+  const rawHero =
+    front.hero && typeof front.hero === "object"
+      ? (front.hero as Record<string, unknown>)
+      : undefined;
+  const rawHeroName = typeof rawHero?.name === "string" ? rawHero.name.trim() : "";
+  const rawHeroTagline = typeof rawHero?.tagline === "string" ? rawHero.tagline.trim() : undefined;
+
   processHomeFrontmatter(front, linkContext);
 
   const outlineSink = { outline: [] as OutlineNode[] };
-  const md = buildMd(outlineSink);
-  const tokens = md.parse(body, {});
+  const md = getMd();
+  const tokens = md.parse(body, { outlineSink });
   // Before preRenderMath turns math blocks into HTML.
   const blocks = tokens.flatMap((t) => (t.map ? [{ type: t.type, map: t.map }] : []));
   // markdown-it-mathjax3 emits math_inline / math_block tokens, not HTML, and
@@ -349,7 +447,7 @@ export async function renderMarkdown(input: RenderInput): Promise<RenderOutput> 
   // build our own AST from the token stream), so the math tokens would slip
   // through as raw text. Replace them with html_inline / html_block tokens
   // carrying the renderer's SVG output.
-  preRenderMath(tokens, md);
+  preRenderMath(tokens);
 
   const ast = await tokensToAst(tokens, {
     rewriteLink: (href) => normalizeInternal(href, linkContext),
@@ -360,14 +458,15 @@ export async function renderMarkdown(input: RenderInput): Promise<RenderOutput> 
     resolveXref,
   });
 
-  // Title: explicit frontmatter > first h1 > derived from path.
+  // Title: explicit frontmatter > first h1 > hero.name (plain) > derived from path.
   let title: string = typeof front.title === "string" ? (front.title as string) : "";
   if (!title) {
     const h1 = outlineSink.outline.find((n) => n.depth === 1);
     title = h1?.text ?? "";
   }
+  if (!title && rawHeroName) title = rawHeroName;
   const description =
-    typeof front.description === "string" ? (front.description as string) : undefined;
+    typeof front.description === "string" ? (front.description as string) : rawHeroTagline;
   const nested = nestOutline(outlineSink.outline);
 
   return {

@@ -27,7 +27,9 @@ import {
 import { Search24Regular } from "@fluentui/react-icons";
 import { makeStyles } from "../css";
 import { useVellum } from "../context";
-import { displayLocaleCode, localeContinent, type LocaleConfig } from "../../shared/types";
+import { displayLocaleCode, type LocaleConfig } from "../../shared/types";
+import { localeContinent } from "../../shared/continents";
+import { sanitizeReturnPage } from "../../shared/url";
 import type { MessageKey } from "../../shared/i18n";
 
 const useStyles = makeStyles({
@@ -361,12 +363,7 @@ export function LanguagesPage() {
 function readTargetFromUrl(): string {
   if (typeof window === "undefined") return "";
   const params = new URLSearchParams(window.location.search);
-  const raw = params.get("page") ?? "";
-  if (!raw) return "";
-  if (!raw.startsWith("/")) return "";
-  if (splitTarget(raw).path.includes("..")) return "";
-  if (/^\/\//.test(raw)) return "";
-  return raw;
+  return sanitizeReturnPage(params.get("page") ?? "", window.location.origin);
 }
 
 // A target page's path, and its query from the `?` on.

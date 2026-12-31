@@ -7,6 +7,7 @@
 // render. The loaders are memoized per repo, so every page after the first
 // gets them for free.
 
+import { posix } from "node:path";
 import type {
   BootstrapPayload,
   ReactComponentFiles,
@@ -15,6 +16,8 @@ import type {
   VellumConfig,
 } from "../shared/types";
 import { localeSourcePrefix } from "../shared/types";
+import { canonicalHref } from "../shared/paths";
+import { isSafeHref } from "../shared/url";
 import { componentNames, type Block } from "../shared/markdown";
 import { docsRootPrefix, fetchFirstSourceFile, readSourceFile, lastCommit } from "./sources";
 import { normalizeInternal, renderMarkdown, splitHref } from "./markdown/index";
@@ -135,7 +138,8 @@ export async function buildPagePayload(
   // OPS [!INCLUDE]: resolve a path relative to the current page back through
   // renderMarkdown so nested directives keep working. Same base directory
   // for code includes — they only need the raw file bytes.
-  const includeBaseDir = matchedPath.replace(/\/[^/]+$/, "");
+  const dir = posix.dirname(matchedPath);
+  const includeBaseDir = dir === "." ? "" : dir;
   const rendered = await renderMarkdown({
     source,
     linkContext,
@@ -149,10 +153,9 @@ export async function buildPagePayload(
     resolveXref: xrefResolver(xrefMap),
   });
 
-  // Frontmatter often carries page links (VitePress `hero.actions[].link`, `features[].link`)
-  // that haven't gone through the markdown link rewriter. Resolve them so HomeLayout
-  // doesn't have to know about the repo URL layout.
-  rewriteFrontmatterLinks(rendered.frontmatter, linkContext);
+  // Frontmatter often carries page links (VitePress `hero.actions[].link`, `features[].link`,
+  // and MSLearnHome section items) that haven't gone through the markdown link rewriter.
+  rewriteFrontmatterLinks(rendered.frontmatter, site, route, linkContext);
 
   const [[sidebar, repoNav, repoComponents, repoSocialFromSource], lastUpdated] = await Promise.all(
     [chromeP, lastUpdatedP],
@@ -181,26 +184,14 @@ export async function buildPagePayload(
     : undefined;
 
   // Title resolution:
-  //   frontmatter.title > first h1 > hero.name (for `layout: home` pages) > repo display name (for index) > derived from path
-  const heroObj = rendered.frontmatter?.hero;
-  const heroName =
-    heroObj && typeof heroObj === "object"
-      ? ((heroObj as Record<string, unknown>).name as string | undefined)
-      : undefined;
+  //   frontmatter.title > first h1 > plain hero.name (already folded into rendered.title) > repo display name (for index) > derived from path
   const finalTitle =
     rendered.title ||
-    heroName ||
     (route.pagePath === "index" ? route.repo.displayName : titleFromPath(route.pagePath));
 
-  // Description: frontmatter.description > frontmatter.hero.tagline > repo.description
-  const heroTagline =
-    heroObj && typeof heroObj === "object"
-      ? ((heroObj as Record<string, unknown>).tagline as string | undefined)
-      : undefined;
+  // Description: frontmatter.description > plain hero.tagline (already folded into rendered.description) > repo.description
   const finalDescription =
-    rendered.description ||
-    heroTagline ||
-    (route.pagePath === "index" ? route.repo.description : undefined);
+    rendered.description || (route.pagePath === "index" ? route.repo.description : undefined);
 
   return {
     found: true,
@@ -272,26 +263,84 @@ function titleFromPath(p: string): string {
 function xrefResolver(xrefMap: XrefMap | null) {
   if (!xrefMap) return undefined;
   return (uid: string) => {
-    const hit = xrefMap.byUid[uid];
+    const hit = Object.hasOwn(xrefMap.byUid, uid) ? xrefMap.byUid[uid] : undefined;
     return hit ? { href: hit.href, name: hit.name } : null;
   };
 }
 
-// Walks frontmatter and rewrites any `link` property under hero.actions[] and features[].
-// Mutates in place. External / hash / xref links are passed through by normalizeInternal.
-function rewriteFrontmatterLinks(front: Record<string, unknown>, ctx: LinkContext): void {
-  const hero = front.hero as { actions?: Array<{ link?: string }> } | undefined;
-  if (hero?.actions) {
-    for (const action of hero.actions) {
-      if (typeof action.link === "string") action.link = normalizeInternal(action.link, ctx);
+// Walks frontmatter and rewrites any `link` property under hero.actions[],
+// features[] (HomeLayout), and getStarted/products/roles/resources items[]
+// (MSLearnHome). Mutates in place. External / hash / xref links pass through
+// when their URL scheme is safe.
+function rewriteFrontmatterLinks(
+  front: Record<string, unknown>,
+  site: VellumConfig,
+  route: RepoRoute,
+  ctx: LinkContext,
+): void {
+  const isHomepage = route.repoSlug === site.site.homepageRepo;
+  const rewriteList = (list: unknown, allowSiteLevel: boolean) => {
+    if (!Array.isArray(list)) return;
+    for (const entry of list) {
+      if (
+        entry &&
+        typeof entry === "object" &&
+        typeof (entry as { link?: unknown }).link === "string"
+      ) {
+        (entry as { link: string }).link = resolveFrontmatterLink(
+          (entry as { link: string }).link,
+          site,
+          route.localeCode,
+          ctx,
+          allowSiteLevel,
+        );
+      }
+    }
+  };
+  const hero = front.hero as { actions?: unknown } | undefined;
+  rewriteList(hero?.actions, isHomepage);
+  rewriteList(front.features, isHomepage);
+  for (const key of ["getStarted", "products", "roles", "resources"] as const) {
+    const section = front[key] as { items?: unknown } | undefined;
+    rewriteList(section?.items, true);
+  }
+}
+
+// Resolves a frontmatter `link`. Unsafe schemes (`javascript:`, `data:`,
+// `vbscript:`, including control-char obfuscation) are cleared to `""`.
+// When `allowSiteLevel` is true (homepage repo or `ms-learn` landing grids),
+// site-level links (`/`, `/zh/`, `/prism/`, `/search`, `/languages`, with or
+// without `.md` / `/index`) canonicalize via `canonicalHref`; repo-local links
+// resolve against the current repo via `normalizeInternal`.
+export function resolveFrontmatterLink(
+  link: string,
+  site: VellumConfig,
+  localeCode: string,
+  ctx: LinkContext,
+  allowSiteLevel = false,
+): string {
+  if (!isSafeHref(link)) return "";
+  if (/^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(link)) return link;
+  if (allowSiteLevel && link.startsWith("/")) {
+    const [rawPath, suffix] = splitHref(link);
+    const cleanPath = rawPath.replace(/\.md$/i, "").replace(/(^|\/)index$/i, "$1") || "/";
+    const parts = cleanPath.split("/").filter(Boolean);
+    const slugs = new Set(site.repos.map((r) => r.slug));
+    const locales = site.site.locales;
+    const rest = [...parts];
+    if (
+      rest[0] &&
+      !slugs.has(rest[0]) &&
+      locales.some((l) => (l.prefix && l.prefix === rest[0]) || l.code === rest[0])
+    ) {
+      rest.shift();
+    }
+    const target = rest[0];
+    if (!target || slugs.has(target) || target === "search" || target === "languages") {
+      return canonicalHref(`${cleanPath}${suffix}`, site, localeCode);
     }
   }
-  const features = front.features as Array<{ link?: string }> | undefined;
-  if (Array.isArray(features)) {
-    for (const f of features) {
-      if (typeof f.link === "string") f.link = normalizeInternal(f.link, ctx);
-    }
-  }
+  return normalizeInternal(link, ctx);
 }
 
 // OPS [!INCLUDE]: fetch the referenced markdown and re-render through the
@@ -312,11 +361,15 @@ async function resolveInclude(
   const source = await readSourceFile(route.repo, path);
   if (!source) return null;
 
+  const includeDir = posix.dirname(path);
+  const codeBaseDir = includeDir === "." ? "" : includeDir;
   const innerRendered = await renderMarkdown({
     source,
     linkContext,
     renderDiagram: (code) => renderMermaidThemed(code),
-    // Deliberately omit recursive include resolvers — see comment above.
+    // Deliberately omit recursive markdown include resolvers — see comment above —
+    // while still allowing code-includes inside an included snippet.
+    resolveCodeInclude: (meta) => resolveCodeInclude(route, codeBaseDir, meta),
     resolveXref: xrefResolver(xrefMap),
   });
   return innerRendered.ast.blocks;
@@ -335,7 +388,11 @@ async function resolveCodeInclude(
   if (!source) return null;
 
   const slice = extractCodeSlice(source, meta);
-  const html = await highlightCode(slice.code, meta.lang);
+  if (!slice) return null;
+  const info = slice.highlightLines.length
+    ? `${meta.lang} {${slice.highlightLines.join(",")}}`
+    : meta.lang;
+  const html = await highlightCode(slice.code, info);
   // highlightCode wraps in scaffolding; extract just the inner <pre> like ast.ts does.
   const start = html.indexOf("<pre");
   const end = html.lastIndexOf("</pre>");
@@ -356,6 +413,7 @@ async function resolveCodeInclude(
 // when the result escapes the repo root (defence against `../../../etc/passwd`
 // style traversal in author-controlled INCLUDE paths).
 function resolveRelativePath(baseDir: string, relPath: string): string | null {
+  if (relPath.includes("\\") || /^[a-zA-Z]:/.test(relPath)) return null;
   const parts = `${baseDir}/${relPath}`.split("/").filter((p) => p && p !== ".");
   const out: string[] = [];
   for (const p of parts) {

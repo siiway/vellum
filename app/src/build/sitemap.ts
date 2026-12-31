@@ -6,7 +6,7 @@
 // translations of which others. It needs absolute URLs, so it's only written
 // when `site.url` is set.
 
-import type { ContentSignal, VellumConfig } from "../shared/types";
+import { canonicalLocaleCode, type ContentSignal, type VellumConfig } from "../shared/types";
 import { landingPath } from "../shared/paths";
 import { localeBase, pageRoute } from "./routes";
 
@@ -87,10 +87,16 @@ export function buildSitemap(
   }
   byPageKey.set(homepageKey, homepageLocales);
 
-  // One <url> per locale, with hreflang alternates referencing the siblings.
+  // One <url> per locale, with hreflang alternates referencing the siblings
+  // (using BCP-47 tags + x-default to match ssr.tsx's <link rel="alternate">).
   const out: SitemapUrl[] = [];
   for (const [pageKey, perLocale] of byPageKey) {
-    const alternates = Object.fromEntries(perLocale);
+    const alternates: Record<string, string> = {};
+    for (const [code, href] of perLocale) {
+      alternates[canonicalLocaleCode(code)] = href;
+    }
+    const defaultHref = perLocale.get(site.site.defaultLocale) ?? perLocale.values().next().value;
+    if (defaultHref) alternates["x-default"] = defaultHref;
     const isHomepage = pageKey === homepageKey;
     for (const url of perLocale.values()) {
       out.push({

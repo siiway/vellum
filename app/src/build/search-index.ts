@@ -4,6 +4,7 @@
 
 import matter from "gray-matter";
 import type { IndexedDoc, IndexedSection, SearchIndex } from "../shared/search";
+import { slugify } from "./markdown/anchors";
 
 // Caps that keep one index a reasonable download.
 const MAX_DOCS = 200;
@@ -20,6 +21,11 @@ export interface IndexPage {
 }
 
 export function buildSearchIndex(pages: IndexPage[], repoDisplayName: string): SearchIndex {
+  if (pages.length > MAX_DOCS) {
+    console.warn(
+      `[vellum] search index for ${repoDisplayName} truncated to ${MAX_DOCS} of ${pages.length} pages`,
+    );
+  }
   // The locale's own pages first, so the cap leaves out those it shows from
   // another locale before its translations.
   const docs: IndexedDoc[] = [...pages]
@@ -27,11 +33,12 @@ export function buildSearchIndex(pages: IndexPage[], repoDisplayName: string): S
     .slice(0, MAX_DOCS)
     .map((page) => {
       const built = extractIndexableContent(page.raw, page.path, repoDisplayName);
+      const text = built.text.slice(0, MAX_TEXT);
       return {
         url: page.url,
         title: built.title,
-        text: built.text.slice(0, MAX_TEXT),
-        sections: built.sections,
+        text,
+        sections: built.sections.filter((s) => s.offset < text.length),
       };
     });
   return { docs };
@@ -150,14 +157,23 @@ function splitBodyByHeadings(
   } = { heading: null, body: "" };
   // Tracks the fence string currently open ("```", "````", "~~~", …) so we
   // only close on the matching marker. CommonMark allows ≥ 3 of either
-  // character; this is good enough for our excerpt-quality use case.
+  // character; a closing fence has no info string after it.
   let openFence: string | null = null;
+  const slugCounts = new Map<string, number>();
   for (const line of lines) {
     const fence = line.match(/^\s{0,3}(`{3,}|~{3,})/);
     if (fence) {
       const marker = fence[1]!;
-      if (openFence === null) openFence = marker;
-      else if (marker[0] === openFence[0] && marker.length >= openFence.length) openFence = null;
+      const rest = line.slice(fence[0].length);
+      if (openFence === null) {
+        if (marker[0] !== "`" || !rest.includes("`")) openFence = marker;
+      } else if (
+        marker[0] === openFence[0] &&
+        marker.length >= openFence.length &&
+        rest.trim() === ""
+      ) {
+        openFence = null;
+      }
       current.body += line + "\n";
       continue;
     }
@@ -165,8 +181,18 @@ function splitBodyByHeadings(
       const m = line.match(/^(#{1,6})\s+(.+?)\s*$/);
       if (m) {
         if (current.heading || current.body.trim()) out.push(current);
-        const title = m[2]!.replace(/\s*\{[^}]*\}\s*$/, "").trim(); // strip {#explicit-id} trailing attrs
-        current = { heading: { slug: slugify(title), title }, body: "" };
+        const rawHeading = m[2]!;
+        const idMatch = rawHeading.match(/\s*\{[^}]*#([^\s}]+)[^}]*\}\s*$/);
+        const title = rawHeading.replace(/\s*\{[^}]*\}\s*$/, "").trim();
+        // Match anchors.ts: explicit {#id} wins; otherwise slugify the plain
+        // heading text (unwrapping links/emphasis, dropping HTML tags & images,
+        // applying typographer dashes outside code spans) and dedupe.
+        const plainTitle = headingSlugText(title);
+        const base = idMatch?.[1] ?? slugify(plainTitle);
+        const count = slugCounts.get(base) ?? 0;
+        const slug = count === 0 ? base : `${base}-${count}`;
+        slugCounts.set(base, count + 1);
+        current = { heading: { slug, title }, body: "" };
         continue;
       }
     }
@@ -176,13 +202,29 @@ function splitBodyByHeadings(
   return out;
 }
 
-function slugify(s: string): string {
-  return s
-    .toLowerCase()
-    .replace(/`[^`]*`/g, " ")
-    .replace(/<[^>]*>/g, " ")
-    .replace(/[^\p{L}\p{N}]+/gu, "-")
-    .replace(/^-+|-+$/g, "");
+// Extracts the same plain text from a heading that markdown-it (with
+// `typographer: true`) yields in `anchors.ts`: inline code spans keep their
+// literal characters, while prose outside code spans unwraps markdown links
+// and emphasis, strips images and HTML tags, and turns `--`/`---` into typographic
+// dashes (which `slugify` drops).
+function headingSlugText(heading: string): string {
+  return heading
+    .split(/(`[^`]*`)/)
+    .map((part, idx) => {
+      if (idx % 2 === 1) return part.slice(1, -1);
+      return part
+        .replace(/<script(?=[\s/>])[^>]*>[\s\S]*?(?:<\/script[^>]*>|$)/gi, "")
+        .replace(/<\/?[a-zA-Z][^>]*>/g, "")
+        .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+        .replace(/\*\*([^*]+)\*\*/g, "$1")
+        .replace(/(?<!\w)__([^_]+)__(?!\w)/g, "$1")
+        .replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, "$1")
+        .replace(/(?<!\w)_([^_]+)_(?!\w)/g, "$1")
+        .replace(/~~([^~]+)~~/g, "$1")
+        .replace(/---?/g, "\u2014");
+    })
+    .join("");
 }
 
 // Strip markdown formatting that's noisy in search excerpts while preserving
@@ -193,7 +235,12 @@ function slugify(s: string): string {
 // of "| | |".
 function stripMarkdown(md: string): string {
   return md
-    .replace(/```[\s\S]*?```/g, " ") // fenced code blocks
+    .replace(/^[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^[ \t]{0,3}\1[ \t]*$/gm, " ") // fenced code blocks
+    .replace(/^\s*:::[ \t]*[a-z][^\n]*$/gim, " ") // containers & OPS ::: directives
+    .replace(/^\s*:::[ \t]*$/gm, " ") // closing :::
+    .replace(/^\s*\[!(?:INCLUDE|code-[^\]]+)\[[^\]]*\]\([^)]*\)\]\s*$/gim, " ") // OPS includes
+    .replace(/<!--[\s\S]*?-->/g, " ") // HTML comments
+    .replace(/<\/?[a-zA-Z][^>]*>/g, " ") // raw HTML tags
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ") // images
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1") // links → link text
     .replace(/\*\*([^*]+)\*\*/g, "$1") // bold

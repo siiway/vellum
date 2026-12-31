@@ -133,7 +133,7 @@ export function extractCodeSlice(
     start?: string;
     end?: string;
   },
-): { code: string; offset: number; highlightLines: number[] } {
+): { code: string; offset: number; highlightLines: number[] } | null {
   const lines = source.split(/\r?\n/);
   let selected: number[] = []; // 1-indexed line numbers we keep
   let offset = 1;
@@ -146,10 +146,9 @@ export function extractCodeSlice(
     // We try each pattern in order; the first that yields a non-empty range
     // wins. The markers themselves are stripped from the output.
     const region = findRegion(lines, opts.region);
-    if (region) {
-      selected = region.lines;
-      offset = region.startLine;
-    }
+    if (!region) return null;
+    selected = region.lines;
+    offset = region.startLine;
   } else if (opts.range) {
     selected = expandRanges(opts.range, lines.length);
     if (selected.length > 0) offset = selected[0]!;

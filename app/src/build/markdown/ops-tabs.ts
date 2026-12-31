@@ -44,35 +44,33 @@ function readTabHeading(
   if (!inline || inline.type !== "inline" || !close || close.type !== "heading_close") return null;
 
   const children = inline.children ?? [];
-  // Expect link_open, text, link_close exactly.
-  if (children.length < 3) return null;
-  const linkOpen = children[0];
-  const text = children[1];
-  const linkClose = children[2];
-  if (
-    !linkOpen ||
-    linkOpen.type !== "link_open" ||
-    !text ||
-    text.type !== "text" ||
-    !linkClose ||
-    linkClose.type !== "link_close"
-  )
-    return null;
+  // Expect a single link wrapping the tab title (supporting inline code/text).
+  if (children.length < 3 || children[0]?.type !== "link_open") return null;
+  const linkOpen = children[0]!;
+  const closeIdx = children.findIndex((c, idx) => idx > 0 && c.type === "link_close");
+  if (closeIdx < 1 || closeIdx !== children.length - 1) return null;
 
   const href = linkOpen.attrGet("href") ?? "";
   const m = href.match(/^#tab\/([A-Za-z0-9_-]+)(?:\/.*)?$/);
   if (!m) return null;
 
+  const title = children
+    .slice(1, closeIdx)
+    .map((c) => (c.type === "text" || c.type === "code_inline" ? c.content : ""))
+    .join("")
+    .trim();
+  if (!title) return null;
+
   const level = parseInt(open.tag.slice(1), 10);
-  return { level, id: m[1]!, title: text.content };
+  return { level, id: m[1]!, title };
 }
 
 export function applyOpsTabs(md: MarkdownIt): void {
-  // after("inline"), not after("block"): the inline phase populates each
-  // inline token's `children`. readTabHeading inspects those children to find
-  // the `[Title](#tab/id)` link, so running before inline runs would mean we
-  // see empty children and bail on every page.
-  md.core.ruler.after("inline", "ops-tabs", (state) => {
+  // Use `push` (registered right before `vellum-anchors` in index.ts) so
+  // `inline`, `curly_attributes`, `emoji`, `github-task-lists`, and
+  // `smartquotes` have already processed tab content before `innerTokens` are
+  // sliced out.
+  md.core.ruler.push("ops-tabs", (state) => {
     const tokens = state.tokens;
     const out: Token[] = [];
     let i = 0;
@@ -93,12 +91,18 @@ export function applyOpsTabs(md: MarkdownIt): void {
         const h = readTabHeading(tokens, cursor);
         if (!h || h.level !== head.level) break;
         const innerStart = cursor + 3; // skip heading_open, inline, heading_close
-        // Inner end = next tab heading at same level OR `---` (hr) OR EOF.
+        // Inner end = next tab heading at same level, a non-tab heading at the
+        // same or higher level, a `---` thematic break, or EOF.
         let innerEnd = innerStart;
         while (innerEnd < tokens.length) {
           const nextTab = readTabHeading(tokens, innerEnd);
           if (nextTab && nextTab.level === head.level) break;
-          if (tokens[innerEnd]!.type === "hr") break;
+          const tk = tokens[innerEnd]!;
+          if (tk.type === "hr" || tk.type === "footnote_block_open") break;
+          if (tk.type === "heading_open") {
+            const headingLevel = parseInt(tk.tag.slice(1), 10);
+            if (headingLevel <= head.level) break;
+          }
           innerEnd++;
         }
         tabs.push({ id: h.id, title: h.title, innerStart, innerEnd });

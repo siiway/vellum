@@ -42,6 +42,9 @@ const en: MessageMap = {
 
   "ui.nav.primary": "Primary",
   "ui.nav.sidebar": "Documentation navigation",
+  "ui.sidebar.overview": "Overview",
+  "ui.sidebar.expand": "Expand section",
+  "ui.sidebar.collapse": "Collapse section",
 
   "ui.theme.label": "Theme",
   "ui.theme.system": "System",
@@ -83,6 +86,8 @@ const en: MessageMap = {
   "ui.video": "Video",
   "ui.xref.unresolved": "Unresolved xref",
   "ui.moniker.appliesTo": "Applies to: {range}",
+  "ui.footnotes": "Footnotes",
+  "ui.footnoteBackref": "Back to content",
   "ui.socialLinks": "Social links",
   "ui.externalLink": "External link",
 
@@ -146,6 +151,9 @@ const zh: MessageMap = {
 
   "ui.nav.primary": "主导航",
   "ui.nav.sidebar": "文档导航",
+  "ui.sidebar.overview": "概览",
+  "ui.sidebar.expand": "展开分组",
+  "ui.sidebar.collapse": "折叠分组",
 
   "ui.theme.label": "主题",
   "ui.theme.system": "跟随系统",
@@ -187,6 +195,8 @@ const zh: MessageMap = {
   "ui.video": "视频",
   "ui.xref.unresolved": "未解析的 xref",
   "ui.moniker.appliesTo": "适用于：{range}",
+  "ui.footnotes": "脚注",
+  "ui.footnoteBackref": "返回正文",
   "ui.socialLinks": "社交链接",
   "ui.externalLink": "外部链接",
 
@@ -219,10 +229,13 @@ const dictionaries: Record<string, MessageMap> = { en, zh };
 export type MessageKey = keyof typeof en;
 
 export function t(locale: LocaleCode, key: MessageKey, fallback?: string): string {
-  // The locale's dictionary, then English, then the caller's fallback, then
-  // the key itself (so a lookup miss shows up clearly during development).
-  const curated = dictionaries[locale];
-  if (curated && curated[key]) return curated[key];
+  // Exact locale dictionary, then primary language subtag (e.g. "zh-CN" → "zh"),
+  // then English, then caller's fallback, then the key itself.
+  const exact = dictionaries[locale];
+  if (exact && exact[key]) return exact[key];
+  const base = locale.split("-")[0]!.toLowerCase();
+  const primary = dictionaries[base];
+  if (primary && primary[key]) return primary[key];
   return (en as MessageMap)[key] ?? fallback ?? (key as string);
 }
 

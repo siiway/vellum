@@ -608,6 +608,7 @@ async function installPackages(repo: RepoConfig): Promise<Packages | null> {
   const lockfile = await readSourceFile(repo, `${root}bun.lock`);
   if (manifest === null || lockfile === null) return null;
   checkManifest(manifest, `${root}package.json`);
+  checkLockfile(lockfile, `${root}bun.lock`);
 
   const hash = createHash("sha256").update(manifest).update("\0").update(lockfile).digest("hex");
   const dir = join(PACKAGES_DIR, hash.slice(0, 16));
@@ -630,8 +631,11 @@ async function installPackages(repo: RepoConfig): Promise<Packages | null> {
 }
 
 // Packages come from a registry or a URL. A local path (`file:`, `link:`,
-// a workspace) would install files of the machine.
-function checkManifest(text: string, path: string): void {
+// a workspace, or a local patch) would install files of the machine.
+const LOCAL_SPEC_RE =
+  /(^|[+@])(?:\.{1,2}$|(?:file|link|workspace|portal):|\.{0,2}[/\\]|~[/\\]|[a-z]:[/\\])/i;
+
+export function checkManifest(text: string, path: string): void {
   let manifest: Record<string, unknown>;
   try {
     manifest = JSON.parse(text) as Record<string, unknown>;
@@ -639,6 +643,13 @@ function checkManifest(text: string, path: string): void {
     throw new Error(`${path} isn't valid JSON`);
   }
   if (manifest.workspaces) throw new Error(`${path}: workspaces aren't supported`);
+  if (
+    manifest.patchedDependencies &&
+    typeof manifest.patchedDependencies === "object" &&
+    Object.keys(manifest.patchedDependencies).length > 0
+  ) {
+    throw new Error(`${path}: patchedDependencies aren't supported`);
+  }
   const specs: string[] = [];
   const collect = (value: unknown) => {
     if (typeof value === "string") specs.push(value.trim());
@@ -652,10 +663,157 @@ function checkManifest(text: string, path: string): void {
   // What `catalog:` dependencies resolve to.
   collect(manifest.catalog);
   collect(manifest.catalogs);
-  // `file:` also after a protocol it qualifies (`git+file:`).
-  const local = specs.find((s) =>
-    /(^|\+)(file|link|workspace|portal):|^\.{0,2}[/\\]|^~[/\\]|^[a-z]:[/\\]/i.test(s),
-  );
+  // `file:` / relative / absolute paths also after a protocol (`git+file:`)
+  // or npm alias (`npm:x@file:`, `npm:x@../local`).
+  const local = specs.find((s) => LOCAL_SPEC_RE.test(s));
+  if (local) {
+    throw new Error(`${path}: "${local}" is a local path; packages come from a registry or a URL`);
+  }
+}
+
+// Parse JSONC (`bun.lock` uses trailing commas and optional comments). Uses
+// Bun's own `Bun.JSONC.parse` when running under Bun so lockfile checks match
+// `bun install`'s exact lexer (including CR / U+2028 / U+2029 line-comment
+// terminators), with a matching fallback for Node.
+function parseJsonc(text: string): unknown {
+  const bunJsonc = (globalThis as { Bun?: { JSONC?: { parse(s: string): unknown } } }).Bun?.JSONC;
+  if (bunJsonc) return bunJsonc.parse(text);
+  let stripped = "";
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    const next = text[i + 1];
+    if (inString) {
+      stripped += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      stripped += ch;
+    } else if (ch === "/" && next === "/") {
+      while (
+        i < text.length &&
+        text[i] !== "\n" &&
+        text[i] !== "\r" &&
+        text[i] !== "\u2028" &&
+        text[i] !== "\u2029"
+      ) {
+        i++;
+      }
+      if (i < text.length) stripped += "\n";
+    } else if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i++;
+      i++;
+    } else {
+      stripped += ch;
+    }
+  }
+  // Drop trailing commas before `}` or `]` outside strings.
+  let out = "";
+  inString = false;
+  escaped = false;
+  for (let i = 0; i < stripped.length; i++) {
+    const ch = stripped[i]!;
+    if (inString) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+    } else if (ch === ",") {
+      let j = i + 1;
+      while (j < stripped.length && /\s/.test(stripped[j]!)) j++;
+      if (stripped[j] === "}" || stripped[j] === "]") continue;
+      out += ch;
+    } else {
+      out += ch;
+    }
+  }
+  return JSON.parse(out);
+}
+
+// Reject local-path resolutions (`pkg@file:...`, `pkg@../local`,
+// `pkg@/etc/passwd`, unicode-escaped variants, or `patchedDependencies`) in
+// `bun.lock`, which could otherwise point a seemingly normal package.json
+// dependency at a file on the build machine.
+export function checkLockfile(text: string, path: string): void {
+  let lock: unknown;
+  try {
+    lock = parseJsonc(text);
+  } catch {
+    throw new Error(`${path} isn't valid JSONC`);
+  }
+  if (!lock || typeof lock !== "object" || Array.isArray(lock)) {
+    throw new Error(`${path} must be an object`);
+  }
+  const obj = lock as Record<string, unknown>;
+  if (
+    Object.hasOwn(obj, "patchedDependencies") &&
+    obj.patchedDependencies &&
+    typeof obj.patchedDependencies === "object" &&
+    Object.keys(obj.patchedDependencies).length > 0
+  ) {
+    throw new Error(`${path}: patchedDependencies aren't allowed`);
+  }
+  const specs: string[] = [];
+  const collectStrings = (value: unknown) => {
+    if (typeof value === "string") specs.push(value.trim());
+    else if (value && typeof value === "object") Object.values(value).forEach(collectStrings);
+  };
+  collectStrings(obj.overrides);
+  collectStrings(obj.catalog);
+  collectStrings(obj.catalogs);
+  if (obj.workspaces && typeof obj.workspaces === "object") {
+    for (const [wsKey, ws] of Object.entries(obj.workspaces as Record<string, unknown>)) {
+      if (wsKey !== "") {
+        throw new Error(`${path}: workspace "${wsKey}" isn't supported`);
+      }
+      if (!ws || typeof ws !== "object") continue;
+      const w = ws as Record<string, unknown>;
+      for (const field of [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "patchedDependencies",
+      ]) {
+        collectStrings(w[field]);
+      }
+    }
+  }
+  if (obj.packages && typeof obj.packages === "object") {
+    for (const entry of Object.values(obj.packages as Record<string, unknown>)) {
+      if (!Array.isArray(entry)) continue;
+      const resolution = entry[0];
+      if (typeof resolution === "string") {
+        // Extract the version/specifier after the package-name `@` (skipping a
+        // leading scope `@scope/`).
+        const at = resolution.indexOf("@", resolution.startsWith("@") ? 1 : 0);
+        const spec = at >= 0 ? resolution.slice(at + 1).trim() : resolution.trim();
+        specs.push(spec);
+      }
+      const tarballOrRegistry = entry[1];
+      if (typeof tarballOrRegistry === "string" && tarballOrRegistry.trim()) {
+        specs.push(tarballOrRegistry.trim());
+      }
+      const meta = entry[2];
+      if (meta && typeof meta === "object") {
+        const m = meta as Record<string, unknown>;
+        for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+          collectStrings(m[field]);
+        }
+      }
+    }
+  }
+  const local = specs.find((s) => LOCAL_SPEC_RE.test(s));
   if (local) {
     throw new Error(`${path}: "${local}" is a local path; packages come from a registry or a URL`);
   }
@@ -675,10 +833,11 @@ function bunInstall(dir: string): Promise<void> {
   });
 }
 
-// The version of package `pkg` in the engine: Vellum's.
+// The version of package `pkg` in the engine: Vellum's. Resolved through
+// Node's module resolution so hoisted/pnpm/npm layouts all work.
 function engineVersion(pkg: string): Promise<string> {
   return memo(`engine-version:${pkg}`, async () => {
-    const file = join(APP_ROOT, "node_modules", pkg, "package.json");
+    const file = appRequire.resolve(`${pkg}/package.json`);
     return (JSON.parse(await readFile(file, "utf8")) as { version: string }).version;
   });
 }
@@ -700,8 +859,13 @@ async function newerThanPage(
   });
   // Not in the install, but where esbuild looked after it: Vellum's.
   if (found.errors.length || !(await inside(packages.real, found.path))) return null;
+  const realFound = await realpath(found.path);
   const pkg = packageName(path);
-  for (let at = dirname(found.path); at.startsWith(packages.dir); at = dirname(at)) {
+  for (
+    let at = dirname(realFound);
+    at === packages.real || at.startsWith(packages.real + sep);
+    at = dirname(at)
+  ) {
     let manifest: { name?: string; version?: string };
     try {
       manifest = JSON.parse(await readFile(join(at, "package.json"), "utf8")) as typeof manifest;

@@ -138,11 +138,19 @@ function attribute(value: string, ctx: LinkContext): string {
 function isImage(text: string, at: number): boolean {
   let depth = 0;
   for (let i = at - 1; i >= 0; i--) {
-    if (text[i - 1] === "\\") continue;
+    if (isEscaped(text, i)) continue;
     if (text[i] === "]") depth++;
-    else if (text[i] === "[" && depth-- === 0) return text[i - 1] === "!";
+    else if (text[i] === "[" && depth-- === 0)
+      return i > 0 && text[i - 1] === "!" && !isEscaped(text, i - 1);
   }
   return false;
+}
+
+// True when the character at `i` is preceded by an odd number of backslashes.
+function isEscaped(text: string, i: number): boolean {
+  let count = 0;
+  for (let j = i - 1; j >= 0 && text[j] === "\\"; j--) count++;
+  return count % 2 === 1;
 }
 
 // A destination as written, with its escapes and entities, and as the

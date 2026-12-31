@@ -319,7 +319,7 @@ the tag shows its content until they have.
 ## Vue components
 
 A docs repo written for VitePress keeps the Vue components it registers in
-`.vitepress/theme/index.ts` under its docs root:
+`.vitepress/theme/index.{mts,ts,mjs,js}` under its docs root:
 
 ```ts
 // .vitepress/theme/index.ts

@@ -22,5 +22,5 @@
       "@shared/*": ["./src/shared/*"]
     }
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "vellum.config.json"]
+  "include": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts", "vellum.config.json"]
 }

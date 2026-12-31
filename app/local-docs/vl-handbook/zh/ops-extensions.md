@@ -41,6 +41,7 @@ Microsoft 的 **Open Publishing System**（OPS，现已更名为 Microsoft Learn
 - `type` —— `content` | `icon` | `complex`
 - `border` —— 设为 `"true"` 时绘制一道 1px 的细边框
 - `lightbox` —— 点击图片时打开的 URL（在新标签页打开）
+- `caption` —— 图片下方显示的说明文字
 - `title` —— 视频的标题文字
 
 视频渲染器会为托管服务（YouTube、Channel 9）选择 `<iframe>`，

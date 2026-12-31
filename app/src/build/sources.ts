@@ -141,30 +141,43 @@ function remoteUrl(repo: RepoConfig): string {
   return `https://github.com/${repo.owner}/${repo.repo}.git`;
 }
 
-// Credentials for github.com. The empty value first clears any header git
-// already has for it: in CI, actions/checkout saves the workflow's own token
-// in the checkout's config, and a second Authorization header gets the
-// request rejected. `VELLUM_GITHUB_TOKEN` goes in a header, never the URL,
-// so it can't end up in a clone's config or in an error message.
-function authArgs(): string[] {
+// Credentials for github.com passed via GIT_CONFIG_* environment variables
+// (supported since git 2.31), never CLI `-c` args or remote URLs, so the
+// token cannot appear in process listings (`/proc/<pid>/cmdline`), clone
+// configs, or execFile error messages. Appends after any pre-existing
+// GIT_CONFIG_* entries (so CI/operator security settings such as
+// `protocol.file.allow` or `core.fsmonitor` are never clobbered), clearing any
+// earlier extraheader before optionally setting the token.
+export function authEnv(baseEnv: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const key = "http.https://github.com/.extraheader";
-  const args = ["-c", `${key}=`];
-  const token = process.env.VELLUM_GITHUB_TOKEN;
+  const token = baseEnv.VELLUM_GITHUB_TOKEN;
+  const parsed = Number.parseInt(baseEnv.GIT_CONFIG_COUNT ?? "", 10);
+  const start = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  const env: Record<string, string> = {
+    GIT_CONFIG_COUNT: String(start + (token ? 2 : 1)),
+    [`GIT_CONFIG_KEY_${start}`]: key,
+    [`GIT_CONFIG_VALUE_${start}`]: "",
+  };
   if (token) {
     const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
-    args.push("-c", `${key}=AUTHORIZATION: basic ${basic}`);
+    env[`GIT_CONFIG_KEY_${start + 1}`] = key;
+    env[`GIT_CONFIG_VALUE_${start + 1}`] = `AUTHORIZATION: basic ${basic}`;
   }
-  return args;
+  return env;
 }
 
 // Without `cwd` (clone, ls-remote), git runs outside this repository, so
 // nothing in its config applies to the docs repos.
-function git(args: string[], cwd = tmpdir()): Promise<string> {
+function git(args: string[], cwd = tmpdir(), withAuth = true): Promise<string> {
   return new Promise((done, fail) => {
     execFile(
       "git",
-      [...authArgs(), ...args],
-      { cwd, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } },
+      args,
+      {
+        cwd,
+        maxBuffer: 256 * 1024 * 1024,
+        env: { ...process.env, ...(withAuth ? authEnv() : {}), GIT_TERMINAL_PROMPT: "0" },
+      },
       (err, stdout, stderr) => {
         if (err) fail(new Error(`git ${args[0]} failed: ${stderr.trim() || err.message}`));
         else done(stdout);
@@ -177,7 +190,7 @@ function git(args: string[], cwd = tmpdir()): Promise<string> {
 export async function syncRepo(repo: RepoConfig): Promise<void> {
   if (!isGitHub(repo)) return;
   const dir = repoDir(repo);
-  const ref = repoRef(repo, defaultVersion(repo));
+  const ref = safeGitRef(repo, repoRef(repo, defaultVersion(repo)));
   if (await hasClone(repo)) {
     await git(["fetch", "--quiet", "--filter=blob:none", "origin", ref], dir);
     await git(["reset", "--quiet", "--hard", "FETCH_HEAD"], dir);
@@ -190,10 +203,18 @@ export async function syncRepo(repo: RepoConfig): Promise<void> {
       "--single-branch",
       "--branch",
       ref,
+      "--",
       remoteUrl(repo),
       dir,
     ]);
   }
+}
+
+function safeGitRef(repo: RepoConfig, ref: string): string {
+  if (!ref || ref.startsWith("-")) {
+    throw new Error(`Repo "${repo.slug}" has an invalid git ref ${JSON.stringify(ref)}`);
+  }
+  return ref;
 }
 
 // Whether the repo's directory holds a clone git can use, of the repository
@@ -224,9 +245,9 @@ export async function headSha(repo: RepoConfig): Promise<string> {
 // tag that's its peeled `^{}` entry: the tag's own object id never equals
 // the commit `headSha` reports.
 export async function remoteSha(repo: RepoConfig): Promise<string> {
-  const ref = repoRef(repo, defaultVersion(repo));
+  const ref = safeGitRef(repo, repoRef(repo, defaultVersion(repo)));
   const names = [`refs/heads/${ref}`, `refs/tags/${ref}^{}`, `refs/tags/${ref}`];
-  const out = await git(["ls-remote", remoteUrl(repo), ...names]);
+  const out = await git(["ls-remote", "--", remoteUrl(repo), ...names]);
   const refs = new Map<string, string>();
   for (const line of out.split(/\r?\n/)) {
     const [sha, name] = line.split(/\s+/);
@@ -247,22 +268,23 @@ export async function lastCommit(repo: RepoConfig, path: string): Promise<Commit
 
 // One pass over the history: the newest commit for every path. No rename
 // detection, which would need the blobs a partial clone doesn't have, and no
-// path quoting, which turns `指南.md` into an escaped string.
+// path quoting, which turns `指南.md` into an escaped string. Scoped to
+// `docsRoot` when set so large monorepos don't walk unrelated commits.
 async function loadCommits(repo: RepoConfig): Promise<Map<string, CommitInfo>> {
-  const out = await git(
-    [
-      "-c",
-      "core.quotePath=false",
-      "log",
-      "--no-renames",
-      "--name-only",
-      "--format=%x1e%H%x1f%aI%x1f%an",
-    ],
-    repoDir(repo),
-  );
+  const root = docsRootPrefix(repo.docsRoot).replace(/\/$/, "");
+  const args = [
+    "-c",
+    "core.quotePath=false",
+    "log",
+    "--no-renames",
+    "--name-only",
+    "--format=%x1e%H%x1f%aI%x1f%an",
+    ...(root ? ["--", root] : []),
+  ];
+  const out = await git(args, repoDir(repo), false);
   const map = new Map<string, CommitInfo>();
   for (const record of out.split("\x1e")) {
-    const [head, ...files] = record.split("\n");
+    const [head, ...files] = record.split(/\r?\n/);
     const [sha, iso, author] = (head ?? "").split("\x1f");
     if (!sha || !iso) continue;
     for (const file of files) {
@@ -276,8 +298,19 @@ async function loadCommits(repo: RepoConfig): Promise<Map<string, CommitInfo>> {
 // (a zip download, say).
 export async function appSha(): Promise<string | null> {
   try {
-    return (await git(["rev-parse", "HEAD"], APP_ROOT)).trim();
+    return (await git(["rev-parse", "HEAD"], APP_ROOT, false)).trim();
   } catch {
     return null;
+  }
+}
+
+// Whether this repository's working tree has no uncommitted changes (so
+// `appSha()` accurately identifies the config, app code, and local docs).
+export async function isWorkingTreeClean(): Promise<boolean> {
+  try {
+    const out = await git(["status", "--porcelain"], APP_ROOT, false);
+    return out.trim() === "";
+  } catch {
+    return false;
   }
 }

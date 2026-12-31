@@ -41,6 +41,7 @@ Attributes:
 - `type` — `content` | `icon` | `complex`
 - `border` — `"true"` to draw a subtle 1px border
 - `lightbox` — URL to open when the image is clicked (opens in new tab)
+- `caption` — optional caption rendered below the image
 - `title` — caption text on videos
 
 The video renderer picks an `<iframe>` for hosted services (YouTube, Channel 9) and an HTML5 `<video controls>` for direct `.mp4` / `.webm` / `.ogg` URLs.

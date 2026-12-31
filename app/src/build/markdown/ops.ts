@@ -100,25 +100,41 @@ export function applyOpsTripleColon(md: MarkdownIt): void {
       }
 
       // Paired block (row/column/zone/moniker). Find the matching :::name-end:::
-      // line, accounting for nested same-name blocks.
-      const openMarker = `:::${head.name}`;
-      const closeMarker = `:::${head.name}-end:::`;
+      // line, accounting for nested same-name blocks and ignoring lines inside
+      // fenced code blocks.
+      const closeName = `${head.name}-end`;
       let depth = 1;
+      let openFence: string | null = null;
       let closeLine = startLine + 1;
       for (; closeLine < endLine; closeLine++) {
         const cPos = state.bMarks[closeLine]! + state.tShift[closeLine]!;
         const cMax = state.eMarks[closeLine]!;
         const cLine = state.src.slice(cPos, cMax).trim();
-        if (cLine === closeMarker) {
+
+        const fence = cLine.match(/^(`{3,}|~{3,})/);
+        if (fence) {
+          const marker = fence[1]!;
+          if (openFence === null) {
+            if (marker[0] !== "`" || !cLine.slice(marker.length).includes("`")) {
+              openFence = marker;
+            }
+          } else if (
+            marker[0] === openFence[0] &&
+            marker.length >= openFence.length &&
+            cLine.slice(marker.length).trim() === ""
+          ) {
+            openFence = null;
+          }
+          continue;
+        }
+        if (openFence !== null) continue;
+
+        const cHead = parseHead(cLine);
+        if (!cHead) continue;
+        if (cHead.name === closeName) {
           depth--;
           if (depth === 0) break;
-        } else if (
-          cLine.startsWith(openMarker) &&
-          (cLine[openMarker.length] === " " || cLine === openMarker || cLine === `${openMarker}:::`)
-        ) {
-          // Only treat as a nested open if it's not the `-end` line (we already
-          // checked closeMarker above) and the next char is whitespace or end —
-          // i.e. don't treat `:::row-end:::` as nested when looking for `:::row`.
+        } else if (cHead.name === head.name) {
           depth++;
         }
       }

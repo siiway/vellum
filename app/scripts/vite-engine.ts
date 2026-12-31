@@ -62,7 +62,7 @@ export interface EngineManifest {
 export function engineModules(root = ROOT): string[] {
   const require = createRequire(path.join(root, "package.json"));
   const manifest = (pkg: string) =>
-    JSON.parse(fs.readFileSync(path.join(root, "node_modules", pkg, "package.json"), "utf8")) as {
+    JSON.parse(fs.readFileSync(require.resolve(`${pkg}/package.json`), "utf8")) as {
       dependencies?: Record<string, string>;
       exports?: unknown;
     };

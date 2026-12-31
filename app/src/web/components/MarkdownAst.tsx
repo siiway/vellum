@@ -48,7 +48,6 @@ import {
 import {
   Fragment,
   Suspense,
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -67,6 +66,13 @@ import {
 } from "../../shared/markdown";
 import { CODE_KEY_ATTR, MARKDOWN_ROOT, STATIC_RUN } from "../prerendered";
 import { format } from "../../shared/i18n";
+import {
+  isSafeAsProp,
+  isSafeEmbedSrc,
+  isSafeHref,
+  isSafeImageSrc,
+  isUnsafePropKey,
+} from "../../shared/url";
 import { MermaidBlock } from "./MermaidBlock";
 import { RepoComponent } from "./RepoComponent";
 import { rewriteVueTags } from "./VueIslands";
@@ -476,6 +482,32 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground3,
     fontSize: "0.92em",
   },
+  footnoteRef: {
+    fontSize: "0.75em",
+    lineHeight: 0,
+    verticalAlign: "super",
+    marginLeft: "1px",
+  },
+  footnoteBackref: {
+    marginLeft: "6px",
+    textDecoration: "none",
+    color: tokens.colorNeutralForeground3,
+    "&:hover": { color: tokens.colorBrandForegroundLink, textDecoration: "none" },
+  },
+  footnotes: {
+    marginTop: tokens.spacingVerticalXXL,
+    fontSize: tokens.fontSizeBase200,
+    color: tokens.colorNeutralForeground2,
+    "& ol": {
+      margin: `${tokens.spacingVerticalM} 0 0`,
+      paddingLeft: tokens.spacingHorizontalXL,
+      display: "flex",
+      flexDirection: "column",
+      gap: tokens.spacingVerticalXS,
+    },
+    "& li > :first-child": { marginTop: 0 },
+    "& li > :last-child": { marginBottom: 0 },
+  },
 });
 
 // `lang`: the content's language, when it isn't the page's.
@@ -582,6 +614,8 @@ function BlockNode({ block, styles }: { block: Block; styles: ReturnType<typeof 
       return <MermaidBlock block={block} />;
     case "html":
       return <HtmlBlock value={block.value} />;
+    case "footnotes":
+      return <FootnotesNode block={block} styles={styles} />;
     case "opsImage":
       return <OpsImageNode block={block} styles={styles} />;
     case "opsVideo":
@@ -627,10 +661,62 @@ function HtmlBlock({ value }: { value: string }) {
   // Suspense boundary so a lazy component of the registry that isn't loaded
   // yet (after a client-side navigation) suspends only this block.
   return (
-    <Suspense fallback={<div dangerouslySetInnerHTML={{ __html: rewritten }} />}>
+    <Suspense fallback={<div />}>
       <div>{parseHtml(rewritten, options)}</div>
     </Suspense>
   );
+}
+
+const EMBED_SRC_TAGS = new Set(["iframe", "embed", "object", "video", "audio", "source"]);
+const BLOCKED_HTML_TAGS = new Set([
+  "script",
+  "style",
+  "meta",
+  "base",
+  "link",
+  "object",
+  "embed",
+  "applet",
+  "set",
+  "animate",
+  "animatemotion",
+  "animatetransform",
+  "mpath",
+  "handler",
+  "listener",
+  "discard",
+]);
+const SAFE_FRAGMENT_RE = /^#[^\s]*$/;
+
+function sanitizeDomAttribs(tagLower: string, attribs: Record<string, string>): void {
+  for (const [key, value] of Object.entries(attribs)) {
+    const lower = key.toLowerCase();
+    if (
+      isUnsafePropKey(key) ||
+      lower.startsWith("on") ||
+      lower === "srcdoc" ||
+      lower === "dangerouslysetinnerhtml"
+    ) {
+      delete attribs[key];
+      continue;
+    }
+    if (lower === "href" || lower === "xlink:href") {
+      if (tagLower === "use") {
+        if (!SAFE_FRAGMENT_RE.test(value.trim())) delete attribs[key];
+      } else if (!isSafeHref(value)) {
+        delete attribs[key];
+      }
+      continue;
+    }
+    if ((lower === "action" || lower === "formaction") && !isSafeHref(value)) {
+      delete attribs[key];
+      continue;
+    }
+    if (lower === "src" || lower === "data") {
+      const ok = EMBED_SRC_TAGS.has(tagLower) ? isSafeEmbedSrc(value) : isSafeImageSrc(value);
+      if (!ok) delete attribs[key];
+    }
+  }
 }
 
 // `<Name />` closes the component, as in JSX. Parsed as HTML it would stay
@@ -653,8 +739,13 @@ function parserOptions(repoComponents: readonly string[]): HTMLReactParserOption
     replace(node) {
       if (!(node instanceof DomElement)) return undefined;
       const name = node.name;
+      const lower = name.toLowerCase();
+      if (BLOCKED_HTML_TAGS.has(lower)) return <Fragment />;
       const own = repoComponents.includes(name);
-      if (!own && !isRegisteredReactComponent(name)) return undefined;
+      if (!own && !isRegisteredReactComponent(name)) {
+        sanitizeDomAttribs(lower, node.attribs);
+        return undefined;
+      }
       const props = mapAttribsToProps(node.attribs);
       const children = domToReact(node.children as DOMNode[], options);
       if (own) {
@@ -679,6 +770,20 @@ function mapAttribsToProps(attribs: Record<string, string>): Record<string, unkn
     let outKey = key;
     if (key === "class") outKey = "className";
     else if (key === "for") outKey = "htmlFor";
+    const lower = outKey.toLowerCase();
+    if (
+      isUnsafePropKey(outKey) ||
+      lower.startsWith("on") ||
+      lower === "dangerouslysetinnerhtml" ||
+      lower === "srcdoc"
+    ) {
+      continue;
+    }
+    if (lower === "as" && !isSafeAsProp(raw)) continue;
+    if ((lower === "href" || lower === "action" || lower === "formaction") && !isSafeHref(raw)) {
+      continue;
+    }
+    if (lower === "src" && !isSafeImageSrc(raw)) continue;
     // style="color: red; padding: 4px" -> object
     if (outKey === "style") {
       out.style = parseStyle(raw);
@@ -708,6 +813,7 @@ function parseStyle(raw: string): Record<string, string> {
     if (!prop) continue;
     // kebab-case -> camelCase for React's style object.
     const camel = prop.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+    if (isUnsafePropKey(camel)) continue;
     out[camel] = value;
   }
   return out;
@@ -761,22 +867,25 @@ function InlineNode({
           ))}
         </Text>
       );
-    case "link":
+    case "link": {
+      const safeHref = node.href && isSafeHref(node.href) ? node.href : undefined;
       return (
         <Link
-          href={node.href}
+          href={safeHref}
+          title={node.title}
           className={styles.link}
           inline
-          {...(node.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+          {...(safeHref && node.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
         >
           {node.children.map((c, i) => (
             <Fragment key={i}>
               <InlineNode node={c} styles={styles} />
             </Fragment>
           ))}
-          {node.external && <Open24Regular className={styles.externalIcon} />}
+          {safeHref && node.external && <Open24Regular className={styles.externalIcon} />}
         </Link>
       );
+    }
     case "image":
       return (
         <Image
@@ -818,7 +927,68 @@ function InlineNode({
         );
       }
       return <UnresolvedXref node={node} styles={styles} />;
+    case "footnoteRef": {
+      const num = node.id + 1;
+      const refId = node.subId > 0 ? `fnref-${num}-${node.subId}` : `fnref-${num}`;
+      return (
+        <sup className={styles.footnoteRef}>
+          <Link id={refId} href={`#fn-${num}`} className={styles.link} inline data-no-router="true">
+            [{num}]
+          </Link>
+        </sup>
+      );
+    }
+    case "footnoteBackref":
+      return <FootnoteBackref id={node.id} subId={node.subId} styles={styles} />;
   }
+}
+
+function FootnoteBackref({
+  id,
+  subId,
+  styles,
+}: {
+  id: number;
+  subId: number;
+  styles: ReturnType<typeof useStyles>;
+}) {
+  const { t } = useVellum();
+  const num = id + 1;
+  const href = subId > 0 ? `#fnref-${num}-${subId}` : `#fnref-${num}`;
+  return (
+    <Link
+      href={href}
+      className={styles.footnoteBackref}
+      aria-label={t("ui.footnoteBackref")}
+      data-no-router="true"
+    >
+      ↩
+    </Link>
+  );
+}
+
+function FootnotesNode({
+  block,
+  styles,
+}: {
+  block: Extract<Block, { type: "footnotes" }>;
+  styles: ReturnType<typeof useStyles>;
+}) {
+  const { t } = useVellum();
+  return (
+    <section className={styles.footnotes} aria-label={t("ui.footnotes")}>
+      <Divider />
+      <ol>
+        {block.items.map((item) => (
+          <li key={item.id} id={`fn-${item.id + 1}`}>
+            {item.children.map((b, i) => (
+              <BlockNode key={i} block={b} styles={styles} />
+            ))}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
 }
 
 // The few nodes that need the UI's text read it themselves, so the many
@@ -894,7 +1064,11 @@ function InlineComponent({
   }
   if (isRegisteredReactComponent(node.name)) {
     const Comp = REACT_COMPONENTS[node.name]!;
-    const element = createElement(Comp, node.props, kids.length ? kids : undefined);
+    const safeProps =
+      Object.hasOwn(node.props, "as") && !isSafeAsProp(node.props.as)
+        ? Object.fromEntries(Object.entries(node.props).filter(([k]) => k.toLowerCase() !== "as"))
+        : node.props;
+    const element = createElement(Comp, safeProps, kids.length ? kids : undefined);
     // A lazy primitive (Spinner, Tag, Switch … see reactComponents.ts) that
     // isn't loaded yet, after a client-side navigation, suspends only
     // itself. Fallback is the children themselves so the text stays
@@ -1150,12 +1324,26 @@ function CopyButton({
 }) {
   const { t } = useVellum();
   const [copied, setCopied] = useState(false);
-  const onCopy = useCallback(() => {
-    navigator.clipboard?.writeText(source.current?.textContent ?? "").then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1200);
-    });
-  }, [source]);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+    },
+    [],
+  );
+  function onCopy() {
+    const text = source.current?.textContent ?? "";
+    navigator.clipboard
+      ?.writeText(text)
+      .then(() => {
+        setCopied(true);
+        if (timerRef.current !== null) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => setCopied(false), 1200);
+      })
+      .catch(() => {
+        // Clipboard permission denied or insecure context — ignore quietly.
+      });
+  }
   const label = t(copied ? "ui.copied" : "ui.copyCode");
   return (
     <Tooltip content={label} relationship="label">
@@ -1203,7 +1391,7 @@ function OpsImageNode({
       )}
     </>
   );
-  if (block.lightbox) {
+  if (block.lightbox && isSafeHref(block.lightbox)) {
     return (
       <figure className={wrapClass}>
         <Link href={block.lightbox} target="_blank" rel="noopener noreferrer">
@@ -1219,6 +1407,7 @@ function OpsVideoNode({ block }: { block: Extract<Block, { type: "opsVideo" }> }
   const styles = useStyles();
   const { t } = useVellum();
   const src = block.src;
+  if (!isSafeEmbedSrc(src)) return null;
   // Heuristic: YouTube embed URLs and channel9 URLs render in an iframe;
   // raw video file URLs (mp4/webm/ogg) render via <video>. Anything we can't
   // confidently classify falls back to iframe, matching the OPS behaviour.
@@ -1285,10 +1474,11 @@ function OpsZoneNode({
   block: Extract<Block, { type: "opsZone" }>;
   styles: ReturnType<typeof useStyles>;
 }) {
+  const { navigations } = useVellum();
   const [pivot, setPivot] = useState<string | null>(null);
   useEffect(() => {
     setPivot(readActivePivot());
-  }, []);
+  }, [navigations]);
 
   // Pre-render + initial hydrate: show every zone so the pre-rendered HTML is
   // consistent across pivot choices. Once we know the active pivot on the

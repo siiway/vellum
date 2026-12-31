@@ -23,8 +23,11 @@ export function canonicalHref(href: string, config: VellumConfig, localeCode: st
   const { locales, homepageRepo } = config.site;
   const parts = path.split("/").filter(Boolean);
 
+  const slugs = new Set(config.repos.map((r) => r.slug));
   let locale = locales.find((l) => l.prefix && l.prefix === parts[0]);
-  if (!locale) locale = locales.find((l) => l.prefix && l.code === parts[0]);
+  if (!locale && parts[0] && !slugs.has(parts[0])) {
+    locale = locales.find((l) => l.prefix && l.code === parts[0]);
+  }
   if (locale) {
     parts.shift();
   } else {
@@ -71,10 +74,16 @@ function pageFile(pathname: string): string {
   return pathname.replace(/^\/+|\/+$/g, "") || "index";
 }
 
+const NOT_FOUND_PREFIX = "/_vellum/404/";
+
 // The payload the client hydrates the 404 page from in one locale. It has a
 // path of its own because the page is served at every URL without a page.
 export function notFoundPayloadPath(localeCode: string): string {
-  return `/_vellum/404/${encodeURIComponent(localeCode)}.json`;
+  return `${NOT_FOUND_PREFIX}${encodeURIComponent(localeCode)}.json`;
+}
+
+export function isNotFoundPayloadPath(pathname: string): boolean {
+  return pathname.startsWith(NOT_FOUND_PREFIX);
 }
 
 // The id of the link in a page's head to the payload the client hydrates the

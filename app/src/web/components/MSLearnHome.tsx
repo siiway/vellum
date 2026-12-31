@@ -52,6 +52,7 @@ import { MarkdownAst } from "./MarkdownAst";
 import { FallbackNotice } from "./FallbackNotice";
 import { SearchField } from "./SearchField";
 import { canonicalLocaleCode } from "../../shared/types";
+import { isSafeHref } from "../../shared/url";
 
 // --- Types ---------------------------------------------------------------
 
@@ -400,7 +401,7 @@ export function MSLearnHome() {
       {hasItems(front.resources) && <ResourceSection section={front.resources} styles={styles} />}
       {hasBody && (
         <section className={styles.body}>
-          <MarkdownAst ast={data.page.ast} />
+          <MarkdownAst key={data.route.canonicalUrl} ast={data.page.ast} />
         </section>
       )}
       {data.config.site.footer && (
@@ -467,12 +468,13 @@ function HeroSection({
         {hero?.actions && hero.actions.length > 0 && (
           <div className={styles.heroActions}>
             {hero.actions.map((a, i) => {
-              const isExternal = /^[a-z]+:\/\//i.test(a.link);
+              const href = a.link && isSafeHref(a.link) ? a.link : undefined;
+              const isExternal = !!href && /^[a-z]+:\/\//i.test(href);
               return (
                 <Button
                   key={i}
                   as="a"
-                  href={a.link}
+                  href={href}
                   appearance={a.theme === "brand" ? "primary" : "secondary"}
                   icon={isExternal ? <Open20Regular /> : <ArrowRight20Regular />}
                   iconPosition="after"
@@ -540,14 +542,15 @@ function ItemCard({
   const uiLang = data.page.meta.fallbackLocale
     ? canonicalLocaleCode(data.route.localeCode)
     : undefined;
-  const isExternal = /^[a-z]+:\/\//i.test(item.link);
+  const href = item.link && isSafeHref(item.link) ? item.link : undefined;
+  const isExternal = !!href && /^[a-z]+:\/\//i.test(href);
   // Title / description / linkText are pre-rendered HTML from the build
   // (processHomeFrontmatter). Inline markdown (`code`, **bold**, links) is
   // dropped via a child <span> — FluentUI's typography components don't pass
   // dangerouslySetInnerHTML through their slots.
   return (
     <Link
-      href={item.link}
+      href={href}
       appearance="subtle"
       className={styles.cardLink}
       {...(isExternal ? { target: "_blank", rel: "noopener noreferrer" } : {})}
@@ -637,11 +640,12 @@ function ResourceSection({
       <div className={styles.grid4}>
         {section.items.map((item, i) => {
           const Icon = item.icon ? ICONS[item.icon] : null;
-          const isExternal = /^[a-z]+:\/\//i.test(item.link);
+          const href = item.link && isSafeHref(item.link) ? item.link : undefined;
+          const isExternal = !!href && /^[a-z]+:\/\//i.test(href);
           return (
             <Link
               key={i}
-              href={item.link}
+              href={href}
               appearance="subtle"
               className={styles.resourceCard}
               {...(isExternal ? { target: "_blank", rel: "noopener noreferrer" } : {})}

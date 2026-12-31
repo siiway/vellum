@@ -37,9 +37,10 @@ the pages it had, and the next update tries it again. The other repos still
 update, and `bun run update` exits with an error, so the workflow deploys
 them and then marks the run failed.
 
-When there's no last build, or it was built from another commit of this
-repository (the app, the config or a local doc changed), only a full build
-is correct, and `bun run update` runs one.
+When there's no last build, the working tree has uncommitted changes, the set
+of configured repos changed, or the last build came from another commit of this
+repository (the app, the config or a local doc changed), only a full build is
+correct, and `bun run update` runs one.
 
 Then deploy as usual: `bunx wrangler deploy` uploads only the files that
 changed.

@@ -39,7 +39,7 @@ if (args.includes("--incremental")) {
   } else {
     console.log("[vellum] no up-to-date last build to update, building everything");
     const client = spawnSync(process.execPath, ["run", "build:client"], {
-      cwd: join(import.meta.dir, ".."),
+      cwd: join(import.meta.dirname, ".."),
       stdio: "inherit",
     });
     if (client.status !== 0) process.exit(client.status ?? 1);

@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { BootstrapPayload } from "../shared/types";
+import { canonicalLocaleCode, type BootstrapPayload } from "../shared/types";
 import { PAYLOAD_LINK_ID, canonicalHref, payloadPath } from "../shared/paths";
 import { t as translate, type MessageKey } from "../shared/i18n";
 
@@ -169,7 +169,9 @@ export function VellumProvider({
     url.pathname === renderedRef.current.pathname && url.search === renderedRef.current.search;
 
   const prefetch = useCallback((link: URL) => {
+    if (link.origin !== window.location.origin || !/^https?:$/.test(link.protocol)) return;
     const url = canonicalUrl(link, dataRef.current);
+    if (url.origin !== window.location.origin) return;
     if (isRendered(url)) return;
     const key = payloadUrl(url);
     const now = Date.now();
@@ -194,7 +196,19 @@ export function VellumProvider({
     ) => {
       // Links that would redirect (no locale, a short locale code, a repo's
       // landing page) go straight to their page, in the reader's locale.
-      const url = canonicalUrl(new URL(href, window.location.href), dataRef.current);
+      // Only handle same-origin http(s) URLs so navigate() can never fetch a
+      // payload from a foreign origin or redirect off-site.
+      let parsed: URL;
+      try {
+        parsed = new URL(href, window.location.href);
+      } catch {
+        return;
+      }
+      if (parsed.origin !== window.location.origin || !/^https?:$/.test(parsed.protocol)) {
+        return;
+      }
+      const url = canonicalUrl(parsed, dataRef.current);
+      if (url.origin !== window.location.origin) return;
 
       // If we already have this page's payload rendered, treat it as in-page nav:
       // jump to hash, optionally update history, but don't refetch.
@@ -259,10 +273,11 @@ export function VellumProvider({
           : { type: "top" };
         renderedRef.current = { pathname: url.pathname, search: url.search };
         setData(payload);
-        // Update document title.
+        // Update document title, lang attribute, and markdown alternate link.
         document.title = payload.page.meta.title
           ? `${payload.page.meta.title} · ${payload.config.site.title}`
           : payload.config.site.title;
+        document.documentElement.lang = canonicalLocaleCode(payload.route.localeCode);
         setMarkdownLink(payload.page.meta.markdownUrl);
         setNavigations((n) => n + 1);
       } catch (e) {
@@ -425,8 +440,13 @@ function routableLink(target: EventTarget | null): URL | null {
   if (anchor.hasAttribute("download")) return null;
   if (anchor.dataset.noRouter === "true") return null;
 
-  const url = new URL(href, window.location.href);
-  if (url.origin !== window.location.origin) return null;
+  let url: URL;
+  try {
+    url = new URL(href, window.location.href);
+  } catch {
+    return null;
+  }
+  if (url.origin !== window.location.origin || !/^https?:$/.test(url.protocol)) return null;
   // Skip build output that isn't a page.
   if (url.pathname.startsWith("/_vellum/") || url.pathname.startsWith("/assets/")) return null;
   return url;

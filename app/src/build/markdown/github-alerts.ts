@@ -10,34 +10,19 @@ export function applyGithubAlerts(md: MarkdownIt): void {
     const tokens = state.tokens;
     for (let i = 0; i < tokens.length; i++) {
       if (tokens[i]!.type !== "blockquote_open") continue;
-      // Find the first inline token.
-      const inlineIdx = tokens.slice(i).findIndex((t) => t.type === "inline");
-      if (inlineIdx < 0) continue;
-      const inline = tokens[i + inlineIdx];
-      if (!inline || !inline.content) continue;
-      const m = inline.content.match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*\n?([\s\S]*)$/);
+      // Only inspect the blockquote's own leading paragraph (never scan past
+      // blockquote_close into subsequent blocks).
+      if (tokens[i + 1]?.type !== "paragraph_open" || tokens[i + 2]?.type !== "inline") continue;
+      const inline = tokens[i + 2]!;
+      if (!inline.content) continue;
+      const m = inline.content.match(
+        /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\n([\s\S]*))?$/,
+      );
       if (!m || !ALERT_TYPES.has(m[1]!)) continue;
       const kind = m[1]!.toLowerCase();
       const rest = m[2] ?? "";
-      // Rewrite this blockquote into a callout div.
-      const openTok = tokens[i]!;
-      openTok.type = "html_block";
-      openTok.content = `<div class="vellum-callout vellum-callout-${kind}" data-callout="${kind}"><p class="vellum-callout-title">${m[1]}</p>\n`;
-      openTok.block = true;
-      openTok.tag = "";
-      // Replace the leading inline content with the remainder.
-      inline.content = rest;
-      if (inline.children && inline.children.length) {
-        // Strip the bracketed marker token from children if it's there.
-        const firstText = inline.children[0];
-        if (firstText && firstText.type === "text") {
-          firstText.content = firstText.content.replace(
-            /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i,
-            "",
-          );
-        }
-      }
-      // Find the matching blockquote_close.
+
+      // Find the matching blockquote_close before mutating openTok.
       let depth = 1;
       let j = i + 1;
       for (; j < tokens.length; j++) {
@@ -47,12 +32,30 @@ export function applyGithubAlerts(md: MarkdownIt): void {
           if (depth === 0) break;
         }
       }
+
+      // Rewrite this blockquote into a callout div.
+      const openTok = tokens[i]!;
+      openTok.type = "html_block";
+      openTok.content = `<div class="vellum-callout vellum-callout-${kind}" data-callout="${kind}"><p class="vellum-callout-title">${m[1]}</p>\n`;
+      openTok.block = true;
+      openTok.tag = "";
+
       if (j < tokens.length) {
         const closeTok = tokens[j]!;
         closeTok.type = "html_block";
         closeTok.content = "</div>\n";
         closeTok.block = true;
         closeTok.tag = "";
+      }
+
+      if (rest.trim()) {
+        inline.content = rest;
+      } else if (tokens[i + 3]?.type === "paragraph_close") {
+        // The first line only carried `[!NOTE]` (followed by a blank line and
+        // another block) — drop the now-empty paragraph tokens.
+        tokens.splice(i + 1, 3);
+      } else {
+        inline.content = "";
       }
     }
     return false;

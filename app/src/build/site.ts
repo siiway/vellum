@@ -53,6 +53,7 @@ import {
   hasClone,
   headSha,
   isGitHub,
+  isWorkingTreeClean,
   readSourceFile,
   remoteSha,
   syncRepo,
@@ -117,7 +118,10 @@ export async function buildSite({ fetch }: { fetch: boolean }): Promise<void> {
     repos[repo.slug] = await renderRepo(repo, opts);
   }
   await writeSiteFiles(opts, repos);
-  await writeState({ app: await appSha(), client: opts.assets.id, repos });
+  // Only stamp the git HEAD sha when the working tree is clean so a later
+  // clean `bun run update` never reuses pages built with local edits.
+  const app = (await isWorkingTreeClean()) ? await appSha() : null;
+  await writeState({ app, client: opts.assets.id, repos });
 }
 
 export interface UpdateResult {
@@ -138,9 +142,13 @@ export interface UpdateResult {
 export async function updateSite(): Promise<UpdateResult | null> {
   const state = await readState();
   const app = await appSha();
-  if (!state || !app || state.app !== app) return null;
+  if (!state || !app || state.app !== app || !(await isWorkingTreeClean())) return null;
   if (!existsSync(SITE_DIR) || !existsSync(join(CLIENT_DIR, ".vite", "manifest.json"))) return null;
-  if (SITE.repos.some((repo) => !state.repos[repo.slug])) return null;
+  if (
+    Object.keys(state.repos).length !== SITE.repos.length ||
+    SITE.repos.some((repo) => !state.repos[repo.slug])
+  )
+    return null;
   const opts = await renderOptions();
   // dist/client was rebuilt since (`bun run check` does): dist/site has the
   // old bundles, which new pages wouldn't link.
@@ -432,10 +440,13 @@ function notFoundPayload(locale: LocaleConfig): BootstrapPayload {
       status: 404,
       title,
       message,
-      suggestions: SITE.repos.slice(0, 5).map((repo) => ({
-        text: repo.displayName,
-        link: pageRoute(SITE, repo, locale, "index").canonicalUrl,
-      })),
+      suggestions: SITE.repos
+        .filter((repo) => !repo.excludeFromSearch)
+        .slice(0, 5)
+        .map((repo) => ({
+          text: repo.displayName,
+          link: pageRoute(SITE, repo, locale, "index").canonicalUrl,
+        })),
     },
     page: {
       ast: { blocks: [] },

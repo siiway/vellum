@@ -11,6 +11,7 @@
 
 import { createHash } from "node:crypto";
 import { memo } from "../memo";
+import { sanitizeSvg } from "../sanitize-svg";
 
 // Public Kroki endpoint. Self-hosters can override by setting VELLUM_KROKI_URL.
 const DEFAULT_KROKI = "https://kroki.io";
@@ -54,7 +55,8 @@ async function fetchSvg(source: string): Promise<string | null> {
     const svg = await res.text();
     if (svg.length > MAX_SVG_BYTES) return null;
     if (!svg.startsWith("<svg") && !svg.startsWith("<?xml")) return null;
-    return svg;
+    const clean = sanitizeSvg(svg, { allowForeignObject: true, allowStyle: true });
+    return clean || null;
   } catch {
     // Network/timeout/abort: degrade silently to client-side render.
     return null;

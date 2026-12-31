@@ -162,16 +162,37 @@ function containerRule(
   if (silent) return true;
 
   // Find matching close at the same marker count. Depth tracking lets nested
-  // same-marker-count containers (even of different types) close cleanly.
-  // Containers using a different marker count nest inside or outside this one
-  // without interfering — they're handled by their own invocation of this rule.
+  // same-marker-count containers (even of different types) close cleanly, and
+  // fenced code block tracking ensures a `:::` example inside a code fence
+  // doesn't prematurely close the container.
   let depth = 1;
+  let openFence: string | null = null;
   let closeLine = startLine + 1;
   for (; closeLine < endLine; closeLine++) {
     const cStart = state.bMarks[closeLine]! + state.tShift[closeLine]!;
     const cMax = state.eMarks[closeLine]!;
-    if (state.src.charCodeAt(cStart) !== 0x3a) continue;
     const cLine = state.src.slice(cStart, cMax);
+
+    const fence = cLine.match(/^(`{3,}|~{3,})/);
+    if (fence) {
+      const marker = fence[1]!;
+      if (openFence === null) {
+        // CommonMark: backtick fence info string cannot contain backticks.
+        if (marker[0] !== "`" || !cLine.slice(marker.length).includes("`")) {
+          openFence = marker;
+        }
+      } else if (
+        marker[0] === openFence[0] &&
+        marker.length >= openFence.length &&
+        cLine.slice(marker.length).trim() === ""
+      ) {
+        openFence = null;
+      }
+      continue;
+    }
+    if (openFence !== null) continue;
+
+    if (state.src.charCodeAt(cStart) !== 0x3a) continue;
 
     const close = parseClose(cLine);
     if (close !== null) {
