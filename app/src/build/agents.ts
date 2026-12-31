@@ -15,7 +15,7 @@
 
 import { createHash } from "node:crypto";
 import type { VellumConfig } from "../shared/types";
-import { canonicalHref } from "../shared/paths";
+import { canonicalHref, prependSiteBase, repoUrlPrefix } from "../shared/paths";
 
 export const SKILLS_INDEX_PATH = "/.well-known/agent-skills/index.json";
 export const ARD_PATH = "/.well-known/ard.json";
@@ -34,6 +34,8 @@ export function buildAgentFiles(site: VellumConfig, origin: string): Record<stri
       .slice(0, 64)
       .replace(/-+$/, "") || "docs";
   const skillPath = `/.well-known/agent-skills/${name}/SKILL.md`;
+  const siteBase = site.site.base;
+  const skillUrl = `${origin}${prependSiteBase(skillPath, siteBase)}`;
   const skill = buildSkill(site, origin, name);
   const digest = `sha256:${createHash("sha256").update(skill.text, "utf8").digest("hex")}`;
 
@@ -44,7 +46,7 @@ export function buildAgentFiles(site: VellumConfig, origin: string): Record<stri
         name,
         type: "skill-md",
         description: skill.description,
-        url: `${origin}${skillPath}`,
+        url: skillUrl,
         digest,
       },
     ],
@@ -70,7 +72,7 @@ export function buildAgentFiles(site: VellumConfig, origin: string): Record<stri
         displayName: `${title} docs`,
         description: skill.description,
         type: "application/agent-skills+md",
-        url: `${origin}${skillPath}`,
+        url: skillUrl,
         digest,
         representativeQueries: queries,
       },
@@ -86,14 +88,15 @@ export function buildAgentFiles(site: VellumConfig, origin: string): Record<stri
 }
 
 function buildSkill(site: VellumConfig, origin: string, name: string) {
-  const { title, locales, defaultLocale } = site.site;
+  const { title, locales, defaultLocale, base } = site.site;
+  const siteRoot = `${origin}${prependSiteBase("/", base).replace(/\/$/, "")}`;
   const fallback = locales.find((l) => l.code === defaultLocale) ?? locales[0]!;
   const repos = site.repos.filter((r) => !r.excludeFromSearch);
   const names = repos.map((r) => r.displayName);
   const covers = names.length ? ` It covers ${list(names)}.` : "";
   // At most 1024 characters, the Agent Skills limit.
   const description =
-    `Find and read the documentation published at ${origin} (${title}).${covers} Use it to answer questions from these docs.`.slice(
+    `Find and read the documentation published at ${siteRoot} (${title}).${covers} Use it to answer questions from these docs.`.slice(
       0,
       1024,
     );
@@ -107,7 +110,7 @@ function buildSkill(site: VellumConfig, origin: string, name: string) {
     "",
     `# ${title}`,
     "",
-    `${origin} is a static documentation site. Every page is also published as`,
+    `${siteRoot} is a static documentation site. Every page is also published as`,
     "Markdown at its URL, without a trailing slash, plus `.md` (`/guide/setup` →",
     "`/guide/setup.md`): the page's source, with links in its text pointing at",
     "other pages' Markdown. Fetch it instead of the HTML. Links in its frontmatter",
@@ -117,7 +120,8 @@ function buildSkill(site: VellumConfig, origin: string, name: string) {
   if (repos.length) {
     lines.push("", "## Docs", "");
     for (const repo of repos) {
-      const url = `${origin}${canonicalHref(`/${repo.slug}`, site, fallback.code)}`;
+      const repoPath = prependSiteBase(repoUrlPrefix(repo) || "/", base);
+      const url = `${origin}${canonicalHref(repoPath, site, fallback.code)}`;
       const about = repo.description ? `: ${repo.description}` : "";
       lines.push(`- [${repo.displayName}](${url})${about}`);
     }
@@ -141,7 +145,7 @@ function buildSkill(site: VellumConfig, origin: string, name: string) {
     "",
     "## Finding a page",
     "",
-    `${origin}/sitemap.xml lists every page, with links between its translations.`,
+    `${origin}${prependSiteBase("/sitemap.xml", base)} lists every page, with links between its translations.`,
     "Page paths follow the docs' source files, so a path usually names its topic.",
     "In a browser that supports WebMCP, the site's pages also offer a `search_docs` tool.",
     "",

@@ -16,12 +16,26 @@ import type {
   VellumConfig,
 } from "../shared/types";
 import { localeSourcePrefix } from "../shared/types";
-import { canonicalHref } from "../shared/paths";
-import { isSafeHref } from "../shared/url";
+import {
+  canonicalHref,
+  encodePathSegments,
+  mediaFilePath,
+  prependSiteBase,
+  repoUrlPrefix,
+  stripSiteBase,
+} from "../shared/paths";
+import { isSafeHref, isSafeImageSrc } from "../shared/url";
 import { componentNames, type Block } from "../shared/markdown";
-import { docsRootPrefix, fetchFirstSourceFile, readSourceFile, lastCommit } from "./sources";
+import {
+  docsRootPrefix,
+  fetchFirstSourceFile,
+  isGitHub,
+  lastCommit,
+  listSourceFiles,
+  readSourceFile,
+} from "./sources";
 import { normalizeInternal, renderMarkdown, splitHref } from "./markdown/index";
-import { renderMermaidThemed } from "./markdown/diagrams";
+import { renderMermaidThemed, resolveKrokiBase } from "./markdown/diagrams";
 import { extractCodeSlice, type CodeIncludeMeta } from "./markdown/ops-includes";
 import { highlightCode } from "./markdown/highlight";
 import type { LinkContext } from "./markdown/links";
@@ -32,6 +46,22 @@ import type { ReactBundle } from "./react";
 import { pageMarkdown } from "./page-markdown";
 import { localeBase, markdownUrl } from "./routes";
 
+// File extensions copied automatically when referenced via relative image
+// paths (or non-root `public/` image paths) in markdown or frontmatter.
+// Strictly allowlisted so active content (`.html`, `.js`, `.xhtml`, `.xml`,
+// `.svgz`) can never be copied into `_vellum/media/` as same-origin XSS.
+export const IMAGE_MEDIA_EXTS = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".avif",
+  ".svg",
+  ".ico",
+  ".bmp",
+]);
+
 export type PageBuild =
   | {
       found: true;
@@ -40,6 +70,10 @@ export type PageBuild =
       source: string;
       // The page's Markdown (page-markdown.ts).
       markdown: string;
+      // Repo-relative media source path → output media path under
+      // `/_vellum/media/{repoSlug}/` for relative images (and non-root
+      // `public/` images) referenced by this page.
+      media: Map<string, string>;
     }
   // `candidates` are the source paths that were tried.
   | { found: false; candidates: string[] };
@@ -55,6 +89,7 @@ export async function buildPagePayload(
   sourceLocale?: string,
 ): Promise<PageBuild> {
   const defaultLocale = site.site.defaultLocale;
+  const siteBase = site.site.base;
 
   // URL-side prefix (what appears in URLs and matches URL segments) and
   // source-side prefix (where files live on disk) are decoupled — the
@@ -79,14 +114,16 @@ export async function buildPagePayload(
   // OPS xrefmap: best-effort. A missing or malformed map means xref tokens
   // render as monospace fallback text.
   const xrefMapP = loadXrefMap(route.repo).catch(() => null);
+  const repoFilesP = listSourceFiles(route.repo).then((list) => new Set(list));
   const chromeP = Promise.all([
     loadSidebar(route.repo, chromeLocale, defaultLocale, site),
-    loadRepoNav(route.repo, chromeLocale, defaultLocale),
+    loadRepoNav(route.repo, chromeLocale, defaultLocale, site),
     loadVueComponents(route.repo),
     loadRepoSocialLinks(route.repo),
   ]);
   // A missing page returns without awaiting it.
   chromeP.catch(() => {});
+  repoFilesP.catch(() => {});
 
   const own = await fetchFirstSourceFile(route.repo, candidates);
   if (!own) return { found: false, candidates };
@@ -97,21 +134,25 @@ export async function buildPagePayload(
   // "last updated" line.
   const lastUpdatedP = lastCommit(route.repo, matchedPath).catch(() => null);
 
-  // Locale-first base: `/{localeUrlPath}/{repoSlug}`. Cross-repo xrefs (`@slug/...`)
-  // resolve into the SAME locale as the current page, so a zh page linking
-  // `@prism/foo` lands on `/zh/prism/foo`.
-  const repoUrlBase = `${localeUrlPath ? `/${localeUrlPath}` : ""}/${route.repoSlug}`;
-  // For the landing page (canonical `/{localeUrlPath}` served from the
-  // homepageRepo's index), the relative-link resolver still needs to anchor
-  // at the repo slug — otherwise `./foo` becomes `/{prefix}/foo` instead of
-  // `/{prefix}/{homepageRepo}/foo`. Use the slug-rooted URL here while
-  // keeping the short canonical URL elsewhere (SEO, URL bar, sitemap).
+  // Locale-first base: `/{localeUrlPath}/{repoSlug}` (or `/{localeUrlPath}`
+  // when `mountAtRoot` is set). Cross-repo xrefs (`@slug/...`) resolve into
+  // the SAME locale as the current page.
+  const repoSeg = repoUrlPrefix(route.repo);
+  const repoUrlBase = `${localeUrlPath ? `/${localeUrlPath}` : ""}${repoSeg}`;
+  // For a multi-repo homepage landing page (canonical `/{localeUrlPath}`
+  // served from homepageRepo's index), the relative-link resolver still needs
+  // to anchor at the repo slug — otherwise `./foo` becomes `/{prefix}/foo`
+  // instead of `/{prefix}/{homepageRepo}/foo`.
+  const canonicalNoBase = stripSiteBase(route.canonicalUrl, siteBase);
   const isShortHomepageCanonical =
+    !route.repo.mountAtRoot &&
     route.repoSlug === site.site.homepageRepo &&
     route.pagePath === "index" &&
-    (route.canonicalUrl === "/" || route.canonicalUrl === `/${localeUrlPath}`);
+    (canonicalNoBase === "/" || canonicalNoBase === `/${localeUrlPath}`);
   const linkContext: LinkContext = {
-    currentUrl: isShortHomepageCanonical ? repoUrlBase : route.canonicalUrl,
+    currentUrl: isShortHomepageCanonical
+      ? prependSiteBase(repoUrlBase, siteBase)
+      : route.canonicalUrl,
     repoUrlBase,
     localePrefix: localeUrlPath,
     localeCode: route.localeCode,
@@ -121,41 +162,50 @@ export async function buildPagePayload(
       .filter((l) => l.code !== sourceCode)
       .map((l) => ({
         srcDir: localeSourcePrefix(l, defaultLocale, route.repo),
-        repoUrlBase: `${localeBase(l)}/${route.repoSlug}`,
+        repoUrlBase: `${localeBase(l)}${repoSeg}`,
       }))
       .filter((l) => l.srcDir),
     // `drivers/index.md` served at `/repo/drivers` is a directory page too.
     pageIsIndex: route.pagePath === "index" || matchedPath.endsWith("/index.md"),
+    siteBase,
     resolveXref: (slug, rest) => {
       const r = site.repos.find((x) => x.slug === slug);
       if (!r) return null;
-      return xrefUrl(`${localeUrlPath ? `/${localeUrlPath}` : ""}/${r.slug}`, rest);
+      const targetBase = `${localeUrlPath ? `/${localeUrlPath}` : ""}${repoUrlPrefix(r)}`;
+      return prependSiteBase(xrefUrl(targetBase, rest), siteBase);
     },
   };
 
-  const xrefMap = await xrefMapP;
+  const [xrefMap, repoFiles] = await Promise.all([xrefMapP, repoFilesP]);
+
+  const media = new Map<string, string>();
+  const krokiBase = resolveKrokiBase(site.diagrams);
+  const renderDiagram = krokiBase
+    ? (code: string) => renderMermaidThemed(code, krokiBase)
+    : undefined;
 
   // OPS [!INCLUDE]: resolve a path relative to the current page back through
   // renderMarkdown so nested directives keep working. Same base directory
   // for code includes — they only need the raw file bytes.
   const dir = posix.dirname(matchedPath);
   const includeBaseDir = dir === "." ? "" : dir;
+  const rewriteImage = createImageRewriter(site, route.repo, includeBaseDir, repoFiles, media);
+
   const rendered = await renderMarkdown({
     source,
     linkContext,
-    // Render mermaid blocks via Kroki at build time — both light + dark palettes
-    // so the client can swap instantly without a fresh fetch when the user
-    // toggles theme. Either side may come back null on Kroki failure; the
-    // client component falls back to its own mermaid bundle then.
-    renderDiagram: (code) => renderMermaidThemed(code),
-    resolveInclude: (path) => resolveInclude(route, includeBaseDir, path, linkContext, xrefMap),
+    rewriteImage,
+    renderDiagram,
+    resolveInclude: (path) =>
+      resolveInclude(site, route, includeBaseDir, path, linkContext, xrefMap, repoFiles, media),
     resolveCodeInclude: (meta) => resolveCodeInclude(route, includeBaseDir, meta),
     resolveXref: xrefResolver(xrefMap),
   });
 
-  // Frontmatter often carries page links (VitePress `hero.actions[].link`, `features[].link`,
-  // and MSLearnHome section items) that haven't gone through the markdown link rewriter.
-  rewriteFrontmatterLinks(rendered.frontmatter, site, route, linkContext);
+  // Frontmatter often carries page links and image paths (VitePress
+  // `hero.actions[].link`, `hero.image.src`, `features[].link`, and
+  // MSLearnHome section items) that haven't gone through markdown rewriting.
+  rewriteFrontmatterLinks(rendered.frontmatter, site, route, linkContext, rewriteImage);
 
   const [[sidebar, repoNav, repoComponents, repoSocialFromSource], lastUpdated] = await Promise.all(
     [chromeP, lastUpdatedP],
@@ -197,7 +247,8 @@ export async function buildPagePayload(
     found: true,
     sourcePath: matchedPath,
     source,
-    markdown: pageMarkdown(source, rendered, linkContext),
+    markdown: pageMarkdown(source, rendered, linkContext, rewriteImage),
+    media,
     payload: {
       config: site,
       route,
@@ -219,12 +270,78 @@ export async function buildPagePayload(
           lastUpdated,
           prev,
           next,
-          markdownUrl: markdownUrl(route.canonicalUrl),
+          markdownUrl: markdownUrl(route.canonicalUrl, siteBase),
           fallbackLocale: sourceCode === route.localeCode ? undefined : sourceCode,
         },
       },
     },
   };
+}
+
+// Rewrites image `src` values in markdown and frontmatter:
+//   - Relative paths (`./diagram.png`, `../img/shot.svg`) pointing at a real
+//     media file in the repo are recorded in `media` and rewritten to
+//     `{base}/_vellum/media/{repoSlug}/{resolved}`.
+//   - Root-relative paths (`/logo.svg`) matching `{docsRoot}public/...` stay
+//     at `{base}/logo.svg` for root-mounted repos (whose `public/` is copied
+//     to `outDir`), or copy into `{base}/_vellum/media/{repoSlug}/public/...`
+//     for non-root repos so untrusted repos cannot overwrite site-root files.
+//   - Other root-relative paths get `site.base` prepended.
+//   - External URLs, `data:`, and unsafe schemes pass through untouched
+//     (`ast.ts` rejects unsafe image sources).
+function createImageRewriter(
+  site: VellumConfig,
+  repo: RepoConfig,
+  baseDir: string,
+  repoFiles: ReadonlySet<string>,
+  media: Map<string, string>,
+): (src: string) => string {
+  const siteBase = site.site.base;
+  const docsRoot = docsRootPrefix(repo.docsRoot);
+  return (src: string): string => {
+    if (!src || !isSafeImageSrc(src)) return src;
+    if (/^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(src)) return src;
+    const [rawPath, suffix] = splitHref(src);
+    if (!rawPath) return src;
+    const decoded = safeDecodePath(rawPath);
+
+    if (decoded.startsWith("/")) {
+      // Reject decoded paths starting with `//` (e.g. `/%2fevil.example/...`),
+      // which would otherwise become protocol-relative cross-origin URLs.
+      if (decoded.startsWith("//")) return src;
+      const trimmed = decoded.replace(/^\/+/, "");
+      const ext = posix.extname(trimmed).toLowerCase();
+      const publicSource = `${docsRoot}public/${trimmed}`;
+      if (trimmed && repoFiles.has(publicSource)) {
+        if (repo.mountAtRoot && !isGitHub(repo)) {
+          return prependSiteBase(encodePathSegments(`/${trimmed}`), siteBase) + suffix;
+        }
+        // Only copy allowlisted image media types into `_vellum/media/` so an
+        // untrusted repo cannot publish `.html`/`.js` files under our origin.
+        if (IMAGE_MEDIA_EXTS.has(ext)) {
+          const mediaRel = `public/${trimmed}`;
+          media.set(publicSource, mediaRel);
+          return mediaFilePath(repo.slug, mediaRel, siteBase) + suffix;
+        }
+      }
+      return prependSiteBase(encodePathSegments(`/${trimmed}`), siteBase) + suffix;
+    }
+
+    const resolved = resolveRelativePath(baseDir, decoded);
+    if (!resolved) return src;
+    const ext = posix.extname(resolved).toLowerCase();
+    if (!IMAGE_MEDIA_EXTS.has(ext) || !repoFiles.has(resolved)) return src;
+    media.set(resolved, resolved);
+    return mediaFilePath(repo.slug, resolved, siteBase) + suffix;
+  };
+}
+
+function safeDecodePath(path: string): string {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
 }
 
 // The URL a cross-repo link `@{slug}/{rest}` leads to, under that repo's URL
@@ -270,39 +387,50 @@ function xrefResolver(xrefMap: XrefMap | null) {
 
 // Walks frontmatter and rewrites any `link` property under hero.actions[],
 // features[] (HomeLayout), and getStarted/products/roles/resources items[]
-// (MSLearnHome). Mutates in place. External / hash / xref links pass through
-// when their URL scheme is safe.
+// (MSLearnHome), plus local image paths in hero.image, feature icons, and
+// OG image fields. Mutates in place.
 function rewriteFrontmatterLinks(
   front: Record<string, unknown>,
   site: VellumConfig,
   route: RepoRoute,
   ctx: LinkContext,
+  rewriteImage: (src: string) => string,
 ): void {
   const isHomepage = route.repoSlug === site.site.homepageRepo;
   const rewriteList = (list: unknown, allowSiteLevel: boolean) => {
     if (!Array.isArray(list)) return;
     for (const entry of list) {
-      if (
-        entry &&
-        typeof entry === "object" &&
-        typeof (entry as { link?: unknown }).link === "string"
+      if (!entry || typeof entry !== "object") continue;
+      const obj = entry as Record<string, unknown>;
+      if (typeof obj.link === "string") {
+        obj.link = resolveFrontmatterLink(obj.link, site, route.localeCode, ctx, allowSiteLevel);
+      }
+      if (obj.icon && typeof obj.icon === "object") {
+        const iconObj = obj.icon as Record<string, unknown>;
+        if (typeof iconObj.src === "string") iconObj.src = rewriteImage(iconObj.src);
+      } else if (
+        typeof obj.icon === "string" &&
+        (obj.icon.includes("/") || obj.icon.includes("."))
       ) {
-        (entry as { link: string }).link = resolveFrontmatterLink(
-          (entry as { link: string }).link,
-          site,
-          route.localeCode,
-          ctx,
-          allowSiteLevel,
-        );
+        obj.icon = rewriteImage(obj.icon);
       }
     }
   };
-  const hero = front.hero as { actions?: unknown } | undefined;
+  const hero = front.hero as { actions?: unknown; image?: unknown } | undefined;
   rewriteList(hero?.actions, isHomepage);
+  if (hero?.image && typeof hero.image === "object") {
+    const img = hero.image as Record<string, unknown>;
+    if (typeof img.src === "string") img.src = rewriteImage(img.src);
+  }
   rewriteList(front.features, isHomepage);
   for (const key of ["getStarted", "products", "roles", "resources"] as const) {
     const section = front[key] as { items?: unknown } | undefined;
     rewriteList(section?.items, true);
+  }
+  for (const imgKey of ["image", "cover", "ogImage", "og_image"] as const) {
+    if (typeof front[imgKey] === "string") {
+      front[imgKey] = rewriteImage(front[imgKey] as string);
+    }
   }
 }
 
@@ -325,19 +453,24 @@ export function resolveFrontmatterLink(
     const [rawPath, suffix] = splitHref(link);
     const cleanPath = rawPath.replace(/\.md$/i, "").replace(/(^|\/)index$/i, "$1") || "/";
     const parts = cleanPath.split("/").filter(Boolean);
-    const slugs = new Set(site.repos.map((r) => r.slug));
+    // Only non-root-mounted repos claim a top-level `/{slug}` URL segment.
+    const slugs = new Set(site.repos.filter((r) => !r.mountAtRoot).map((r) => r.slug));
     const locales = site.site.locales;
     const rest = [...parts];
     if (
       rest[0] &&
       !slugs.has(rest[0]) &&
-      locales.some((l) => (l.prefix && l.prefix === rest[0]) || l.code === rest[0])
+      locales.some((l) => Boolean(l.prefix) && (l.prefix === rest[0] || l.code === rest[0]))
     ) {
       rest.shift();
     }
     const target = rest[0];
     if (!target || slugs.has(target) || target === "search" || target === "languages") {
-      return canonicalHref(`${cleanPath}${suffix}`, site, localeCode);
+      return canonicalHref(
+        `${prependSiteBase(cleanPath, site.site.base)}${suffix}`,
+        site,
+        localeCode,
+      );
     }
   }
   return normalizeInternal(link, ctx);
@@ -346,15 +479,16 @@ export function resolveFrontmatterLink(
 // OPS [!INCLUDE]: fetch the referenced markdown and re-render through the
 // same pipeline so directives nested inside the include (more includes,
 // mermaid, xref, …) keep working. We pass `null` for xref/include resolvers
-// after the first level to break runaway recursion cheaply — a real cycle
-// guard would require threading a depth counter through the renderMarkdown
-// API, which is overkill for a feature that authors rarely abuse.
+// after the first level to break runaway recursion cheaply.
 async function resolveInclude(
+  site: VellumConfig,
   route: RepoRoute,
   baseDir: string,
   relPath: string,
   linkContext: LinkContext,
   xrefMap: XrefMap | null,
+  repoFiles: ReadonlySet<string>,
+  media: Map<string, string>,
 ): Promise<Block[] | null> {
   const path = resolveRelativePath(baseDir, relPath);
   if (!path) return null;
@@ -363,12 +497,14 @@ async function resolveInclude(
 
   const includeDir = posix.dirname(path);
   const codeBaseDir = includeDir === "." ? "" : includeDir;
+  const krokiBase = resolveKrokiBase(site.diagrams);
   const innerRendered = await renderMarkdown({
     source,
     linkContext,
-    renderDiagram: (code) => renderMermaidThemed(code),
-    // Deliberately omit recursive markdown include resolvers — see comment above —
-    // while still allowing code-includes inside an included snippet.
+    rewriteImage: createImageRewriter(site, route.repo, codeBaseDir, repoFiles, media),
+    renderDiagram: krokiBase ? (code) => renderMermaidThemed(code, krokiBase) : undefined,
+    // Deliberately omit recursive markdown include resolvers while still
+    // allowing code-includes inside an included snippet.
     resolveCodeInclude: (meta) => resolveCodeInclude(route, codeBaseDir, meta),
     resolveXref: xrefResolver(xrefMap),
   });
@@ -411,7 +547,7 @@ async function resolveCodeInclude(
 
 // Collapse `../` segments against a docs-root-relative directory. Returns null
 // when the result escapes the repo root (defence against `../../../etc/passwd`
-// style traversal in author-controlled INCLUDE paths).
+// style traversal in author-controlled INCLUDE or image paths).
 function resolveRelativePath(baseDir: string, relPath: string): string | null {
   if (relPath.includes("\\") || /^[a-zA-Z]:/.test(relPath)) return null;
   const parts = `${baseDir}/${relPath}`.split("/").filter((p) => p && p !== ".");

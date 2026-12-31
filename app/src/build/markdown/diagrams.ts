@@ -1,19 +1,23 @@
-// Build-time diagram rendering via Kroki (https://kroki.io). The build has no
-// DOM to run mermaid in, so we POST the diagram source to Kroki's HTTP
-// service and embed the returned SVG in the AST. The client renderer skips
-// its own ~600KB mermaid bundle when the SVG is already there.
+// Optional build-time diagram rendering via Kroki (https://kroki.io).
+// Disabled by default so private docs are never silently sent to an external
+// HTTP service; when disabled, the client renders Mermaid locally in the
+// browser. Enable via `diagrams: { kroki: true | "https://..." }` in config
+// or `VELLUM_KROKI_URL`.
 //
-// SVGs are memoized by content hash for the build, so a diagram that several
-// pages share (or a page with both palettes of the same source) is rendered
-// once. Failures fall through to null — the client component then
-// lazy-renders mermaid itself, so a Kroki outage degrades instead of failing
-// the build.
+// When enabled, SVGs are memoized in memory and cached on disk under
+// `<cacheDir>/kroki/` by content hash so repeat builds are fast and
+// resilient. Failures degrade silently to client-side rendering.
 
 import { createHash } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { DiagramsConfig } from "../../shared/types";
+import { getBuildContext } from "../context";
 import { memo } from "../memo";
 import { sanitizeSvg } from "../sanitize-svg";
 
-// Public Kroki endpoint. Self-hosters can override by setting VELLUM_KROKI_URL.
+// Public Kroki endpoint used when `diagrams.kroki === true` and no
+// VELLUM_KROKI_URL override is set.
 const DEFAULT_KROKI = "https://kroki.io";
 
 // Hard ceiling on the SVG we'll embed. Mermaid SVGs are typically a few KB to
@@ -23,23 +27,70 @@ const MAX_SVG_BYTES = 512 * 1024;
 
 export type DiagramTheme = "light" | "dark";
 
+// Resolves the Kroki base URL from config + env, or null when Kroki is off.
+export function resolveKrokiBase(config?: DiagramsConfig): string | null {
+  const setting = config?.kroki;
+  if (setting === false) return null;
+  if (typeof setting === "string") {
+    const trimmed = setting.trim().replace(/\/+$/, "");
+    return /^https?:\/\/[^/\s]+/i.test(trimmed) ? trimmed : null;
+  }
+  if (setting === true) {
+    const env = process.env.VELLUM_KROKI_URL?.trim().replace(/\/+$/, "");
+    return env && /^https?:\/\/[^/\s]+/i.test(env) ? env : DEFAULT_KROKI;
+  }
+  // Unconfigured: honour an explicit VELLUM_KROKI_URL env var, otherwise keep
+  // builds offline / privacy-safe by default.
+  const env = process.env.VELLUM_KROKI_URL?.trim().replace(/\/+$/, "");
+  return env && /^https?:\/\/[^/\s]+/i.test(env) ? env : null;
+}
+
 export function renderMermaidSvg(
   code: string,
   theme: DiagramTheme = "light",
+  krokiBase?: string | null,
 ): Promise<string | null> {
   const trimmed = code.trim();
   if (!trimmed) return Promise.resolve(null);
+  const base =
+    krokiBase !== undefined ? krokiBase : resolveKrokiBase(getBuildContext().config?.diagrams);
+  if (!base) return Promise.resolve(null);
 
   // Mermaid's `%%{init: {'theme': 'dark'}}%%` directive at the head of the
   // source picks the palette. Kroki passes the source through to mermaid
   // verbatim, so prepending the directive is enough — no Kroki options to set.
   const source = theme === "dark" ? `%%{init: {'theme':'dark'}}%%\n${trimmed}` : trimmed;
-  const hash = createHash("sha256").update(source).digest("hex");
-  return memo(`diagram:mermaid:${hash}`, () => fetchSvg(source));
+  const hash = createHash("sha256").update(base).update("\0").update(source).digest("hex");
+  return memo(`diagram:mermaid:${hash}`, () => fetchSvgCached(base, source, hash));
 }
 
-async function fetchSvg(source: string): Promise<string | null> {
-  const krokiBase = process.env.VELLUM_KROKI_URL || DEFAULT_KROKI;
+async function fetchSvgCached(
+  krokiBase: string,
+  source: string,
+  hash: string,
+): Promise<string | null> {
+  const cacheDir = join(getBuildContext().cacheDir, "kroki");
+  const cacheFile = join(cacheDir, `${hash}.svg`);
+  try {
+    const cached = await readFile(cacheFile, "utf8");
+    if (cached && cached.length <= MAX_SVG_BYTES) return cached;
+  } catch {
+    // Cache miss.
+  }
+
+  const svg = await fetchSvg(krokiBase, source);
+  if (svg) {
+    try {
+      await mkdir(cacheDir, { recursive: true });
+      await writeFile(cacheFile, svg, "utf8");
+    } catch {
+      // Cache write failures are non-fatal.
+    }
+  }
+  return svg;
+}
+
+async function fetchSvg(krokiBase: string, source: string): Promise<string | null> {
   const url = `${krokiBase.replace(/\/$/, "")}/mermaid/svg`;
   try {
     const res = await fetch(url, {
@@ -64,19 +115,23 @@ async function fetchSvg(source: string): Promise<string | null> {
 }
 
 // Convenience wrapper: render both palettes in parallel for the same diagram.
-// Either side may come back null (Kroki down, invalid diagram, etc.) — the
-// client falls back to its own mermaid render when both are missing for the
-// current theme.
+// Either side may come back null (Kroki disabled/down, invalid diagram, etc.)
+// — the client falls back to its own mermaid render when both are missing for
+// the current theme.
 //
 // The page holds both palettes at once, and Kroki's ids repeat: every
 // diagram's root is `container`, and a diagram's two palettes share all of
 // theirs. Each palette gets a prefix of its own.
 export async function renderMermaidThemed(
   code: string,
+  krokiBase?: string | null,
 ): Promise<{ light: string | null; dark: string | null }> {
+  const base =
+    krokiBase !== undefined ? krokiBase : resolveKrokiBase(getBuildContext().config?.diagrams);
+  if (!base) return { light: null, dark: null };
   const [light, dark] = await Promise.all([
-    renderMermaidSvg(code, "light"),
-    renderMermaidSvg(code, "dark"),
+    renderMermaidSvg(code, "light", base),
+    renderMermaidSvg(code, "dark", base),
   ]);
   const id = `mermaid-${createHash("sha256").update(code.trim()).digest("hex").slice(0, 12)}`;
   return {

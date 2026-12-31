@@ -4,7 +4,8 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { EngineManifest } from "../../scripts/vite-engine";
+import type { EngineManifest } from "../shared/engine";
+import { prependSiteBase } from "../shared/paths";
 
 interface ManifestEntry {
   file: string;
@@ -32,8 +33,13 @@ export interface ClientAssets {
   id: string;
 }
 
-// `clientDir` is the Vite output directory (dist/client).
-export async function readClientAssets(clientDir: string): Promise<ClientAssets> {
+// `clientDir` is the Vite output directory (dist/client). When `siteBase` is
+// set (e.g. "/my-repo/"), all emitted asset and engine URLs are prefixed with
+// it so the same pre-built client shell serves under any subpath.
+export async function readClientAssets(
+  clientDir: string,
+  siteBase?: string,
+): Promise<ClientAssets> {
   let text: string;
   let engine: EngineManifest;
   try {
@@ -45,9 +51,10 @@ export async function readClientAssets(clientDir: string): Promise<ClientAssets>
     throw new Error(`No client build at ${clientDir}. Run \`bun run build:client\` first.`);
   }
   const id = createHash("sha256").update(text).digest("hex").slice(0, 16);
-  const assets = parseManifest(JSON.parse(text) as ViteManifest);
+  const assets = parseManifest(JSON.parse(text) as ViteManifest, siteBase);
   const loaded = new Set([...assets.js, ...assets.preload]);
-  const own = (files: string[]) => files.map((f) => `/${f}`).filter((f) => !loaded.has(f));
+  const own = (files: string[]) =>
+    files.map((f) => prependSiteBase(`/${f}`, siteBase)).filter((f) => !loaded.has(f));
   return {
     ...assets,
     engine: {
@@ -61,24 +68,34 @@ export async function readClientAssets(clientDir: string): Promise<ClientAssets>
   };
 }
 
-function parseManifest(manifest: ViteManifest): Omit<ClientAssets, "id" | "engine"> {
+function parseManifest(
+  manifest: ViteManifest,
+  siteBase?: string,
+): Omit<ClientAssets, "id" | "engine"> {
   const js: string[] = [];
   const css: string[] = [];
   const preload = new Set<string>();
+  const url = (f: string) => prependSiteBase(`/${f}`, siteBase);
 
   // Every chunk reachable through static imports.
   const visit = (key: string) => {
     const entry = manifest[key];
-    if (!entry || preload.has(`/${entry.file}`)) return;
-    preload.add(`/${entry.file}`);
-    for (const c of entry.css ?? []) if (!css.includes(`/${c}`)) css.push(`/${c}`);
+    if (!entry || preload.has(url(entry.file))) return;
+    preload.add(url(entry.file));
+    for (const c of entry.css ?? []) {
+      const href = url(c);
+      if (!css.includes(href)) css.push(href);
+    }
     entry.imports?.forEach(visit);
   };
 
   for (const entry of Object.values(manifest)) {
     if (!entry.isEntry) continue;
-    js.push(`/${entry.file}`);
-    for (const c of entry.css ?? []) if (!css.includes(`/${c}`)) css.push(`/${c}`);
+    js.push(url(entry.file));
+    for (const c of entry.css ?? []) {
+      const href = url(c);
+      if (!css.includes(href)) css.push(href);
+    }
     entry.imports?.forEach(visit);
   }
   for (const file of js) preload.delete(file);

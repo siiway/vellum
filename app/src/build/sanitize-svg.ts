@@ -1,9 +1,12 @@
-// Build-time SVG sanitizer for externally rendered Mermaid diagrams (Kroki)
-// and custom SVG icons from repo configs (`socialLinks[].icon.svg`).
+// Build-time SVG sanitizer for externally rendered Mermaid diagrams (Kroki),
+// custom SVG icons from repo configs (`socialLinks[].icon.svg`), and `.svg`
+// images copied from docs repos into `_vellum/media/`.
 //
 // Parses with htmlparser2 (`html-dom-parser`) and re-serializes from the DOM
-// tree, dropping active elements, event-handler attributes, and unsafe URL
-// schemes so embedded SVGs cannot execute script via dangerouslySetInnerHTML.
+// tree, dropping active elements, XML namespace bypasses, event-handler
+// attributes, and unsafe URL schemes so SVGs are safe both inline in HTML
+// (`dangerouslySetInnerHTML`) and when opened directly as standalone
+// `image/svg+xml`.
 
 import htmlToDOM from "html-dom-parser/lib/server/html-to-dom";
 import { isSafeHref, isSafeImageSrc } from "../shared/url";
@@ -45,12 +48,27 @@ const BLOCKED_TAGS = new Set([
 ]);
 
 const HTML_VOID_TAGS = new Set(["br", "hr", "img", "wbr", "col"]);
-const VALID_NAME_RE = /^[a-zA-Z_:][a-zA-Z0-9_.:-]*$/;
+// Disallow `:` in element names so XML namespace prefixes (`<x:script>`,
+// `<h:iframe>`, `<x:foreignObject>`) cannot bypass tag filtering in standalone
+// `image/svg+xml` documents.
+const VALID_TAG_RE = /^[a-zA-Z_][a-zA-Z0-9_.-]*$/;
+const VALID_ATTR_RE = /^[a-zA-Z_:][a-zA-Z0-9_.:-]*$/;
+const ALLOWED_PREFIXED_ATTRS = new Set([
+  "xlink:href",
+  "xlink:title",
+  "xml:space",
+  "xml:lang",
+  "xml:id",
+]);
 const SAFE_FRAGMENT_RE = /^#[^\s]*$/;
+const SVG_NS = "http://www.w3.org/2000/svg";
+const XHTML_NS = "http://www.w3.org/1999/xhtml";
+const XLINK_NS = "http://www.w3.org/1999/xlink";
 
 export interface SanitizeSvgOptions {
   // Mermaid embeds HTML labels inside `<foreignObject>` — keep it for Kroki
-  // diagrams (while still sanitizing its subtree), drop it for simple icons.
+  // diagrams (while still sanitizing its subtree), drop it for simple icons
+  // and standalone repo SVGs.
   allowForeignObject?: boolean;
   // Mermaid diagrams ship an inline `<style>` block; custom repo icon SVGs
   // must not inject global CSS into the page.
@@ -78,12 +96,12 @@ function serializeNode(node: DomNode, opts: SanitizeSvgOptions): string {
     return "";
   }
   const tag = node.name ?? "";
-  if (!VALID_NAME_RE.test(tag)) return "";
+  if (!VALID_TAG_RE.test(tag)) return "";
   const lower = tag.toLowerCase();
   if (BLOCKED_TAGS.has(lower)) return "";
   if (lower === "foreignobject" && !opts.allowForeignObject) return "";
 
-  const attrs = serializeAttrs(lower, node.attribs ?? {});
+  const attrs = serializeAttrs(lower, node.attribs ?? {}, opts);
 
   if (lower === "style") {
     if (!opts.allowStyle) return "";
@@ -108,16 +126,43 @@ function serializeNode(node: DomNode, opts: SanitizeSvgOptions): string {
   return `<${tag}${attrs}>${inner}</${tag}>`;
 }
 
-function serializeAttrs(tagLower: string, attribs: Record<string, string>): string {
+function serializeAttrs(
+  tagLower: string,
+  attribs: Record<string, string>,
+  opts: SanitizeSvgOptions,
+): string {
   let out = "";
   for (const [name, value] of Object.entries(attribs)) {
-    if (!VALID_NAME_RE.test(name)) continue;
+    if (!VALID_ATTR_RE.test(name)) continue;
     const attrLower = name.toLowerCase();
-    // Strip all inline event handlers and form/srcdoc execution vectors.
-    if (attrLower.startsWith("on")) continue;
-    if (attrLower === "srcdoc" || attrLower === "formaction" || attrLower === "action") continue;
 
-    if (attrLower === "href" || attrLower === "xlink:href") {
+    // Restrict XML namespace declarations so arbitrary prefixes (e.g.
+    // `xmlns:x="..."`, `xmlns:xl="..."`) cannot introduce scriptable elements
+    // or alternate xlink bindings in standalone `image/svg+xml` documents.
+    if (attrLower === "xmlns") {
+      const ns = value.trim();
+      if (ns !== SVG_NS && !(opts.allowForeignObject && ns === XHTML_NS)) continue;
+      out += ` ${name}="${escapeAttr(ns)}"`;
+      continue;
+    }
+    if (attrLower.startsWith("xmlns:")) {
+      if (attrLower === "xmlns:xlink" && value.trim() === XLINK_NS) {
+        out += ` ${name}="${escapeAttr(XLINK_NS)}"`;
+      }
+      continue;
+    }
+    if (attrLower.includes(":") && !ALLOWED_PREFIXED_ATTRS.has(attrLower)) {
+      continue;
+    }
+
+    const localAttr = attrLower.includes(":")
+      ? attrLower.slice(attrLower.indexOf(":") + 1)
+      : attrLower;
+    // Strip all inline event handlers and form/srcdoc execution vectors.
+    if (localAttr.startsWith("on")) continue;
+    if (localAttr === "srcdoc" || localAttr === "formaction" || localAttr === "action") continue;
+
+    if (localAttr === "href") {
       if (tagLower === "use") {
         // `<use>` may only reference same-document fragments, never external SVGs.
         if (!SAFE_FRAGMENT_RE.test(value.trim())) continue;
@@ -126,7 +171,7 @@ function serializeAttrs(tagLower: string, attribs: Record<string, string>): stri
       } else if (!isSafeHref(value)) {
         continue;
       }
-    } else if (attrLower === "src") {
+    } else if (localAttr === "src") {
       if (!isSafeImageSrc(value)) continue;
     }
 

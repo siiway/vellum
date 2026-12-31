@@ -52,6 +52,7 @@ import { MarkdownAst } from "./MarkdownAst";
 import { FallbackNotice } from "./FallbackNotice";
 import { SearchField } from "./SearchField";
 import { canonicalLocaleCode } from "../../shared/types";
+import { prependSiteBase } from "../../shared/paths";
 import { isSafeHref } from "../../shared/url";
 
 // --- Types ---------------------------------------------------------------
@@ -431,9 +432,12 @@ function HeroSection({
   const onSubmit = useCallback(() => {
     const localePrefix =
       data.config.site.locales.find((l) => l.code === data.route.localeCode)?.prefix ?? "";
-    const base = localePrefix ? `/${localePrefix}/search` : "/search";
+    const base = prependSiteBase(
+      localePrefix ? `/${localePrefix}/search` : "/search",
+      data.config.site.base,
+    );
     navigate(q.trim() ? `${base}?q=${encodeURIComponent(q.trim())}` : base);
-  }, [navigate, q, data.config.site.locales, data.route.localeCode]);
+  }, [navigate, q, data.config.site.locales, data.config.site.base, data.route.localeCode]);
 
   return (
     <section className={styles.hero}>

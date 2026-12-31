@@ -10,7 +10,13 @@ import {
   type ReactNode,
 } from "react";
 import { canonicalLocaleCode, type BootstrapPayload } from "../shared/types";
-import { PAYLOAD_LINK_ID, canonicalHref, payloadPath } from "../shared/paths";
+import {
+  PAYLOAD_LINK_ID,
+  canonicalHref,
+  normalizeBase,
+  payloadPath,
+  stripSiteBase,
+} from "../shared/paths";
 import { t as translate, type MessageKey } from "../shared/i18n";
 
 // useLayoutEffect on the server logs a warning and runs nothing. We need its sync
@@ -173,7 +179,7 @@ export function VellumProvider({
     const url = canonicalUrl(link, dataRef.current);
     if (url.origin !== window.location.origin) return;
     if (isRendered(url)) return;
-    const key = payloadUrl(url);
+    const key = payloadUrl(url, dataRef.current.config.site.base);
     const now = Date.now();
     for (const [k, v] of prefetches.current) {
       if (now - v.at > PREFETCH_TTL_MS) prefetches.current.delete(k);
@@ -232,7 +238,7 @@ export function VellumProvider({
       lastFetch.current = ac;
       setNavigating(true);
       try {
-        const dataUrl = payloadUrl(url);
+        const dataUrl = payloadUrl(url, dataRef.current.config.site.base);
         const prefetched = prefetches.current.get(dataUrl);
         prefetches.current.delete(dataUrl);
         const payload =
@@ -351,7 +357,7 @@ export function VellumProvider({
     function onClick(e: MouseEvent) {
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
         return;
-      const url = routableLink(e.target);
+      const url = routableLink(e.target, dataRef.current.config.site.base);
       if (!url) return;
       e.preventDefault();
       navigate(url.toString());
@@ -369,12 +375,12 @@ export function VellumProvider({
     let timer: number | undefined;
     function onHover(e: Event) {
       window.clearTimeout(timer);
-      const url = routableLink(e.target);
+      const url = routableLink(e.target, dataRef.current.config.site.base);
       // Skip links the pointer only passes over.
       if (url) timer = window.setTimeout(() => prefetch(url), PREFETCH_HOVER_MS);
     }
     function onIntent(e: Event) {
-      const url = routableLink(e.target);
+      const url = routableLink(e.target, dataRef.current.config.site.base);
       if (url) prefetch(url);
     }
     document.addEventListener("pointerover", onHover);
@@ -415,8 +421,8 @@ function canonicalUrl(url: URL, data: BootstrapPayload): URL {
 
 // The JSON payload URL for a page URL. The query string and hash don't
 // change the payload.
-function payloadUrl(url: URL): string {
-  return new URL(payloadPath(url.pathname), url.origin).toString();
+function payloadUrl(url: URL, siteBase?: string): string {
+  return new URL(payloadPath(url.pathname, siteBase), url.origin).toString();
 }
 
 // The page's payload, or null when it has none (navigate() then hard-loads
@@ -428,7 +434,7 @@ async function fetchPage(dataUrl: string, signal?: AbortSignal): Promise<Bootstr
 
 // The URL to navigate to client-side for an event on `target`, or null when
 // it isn't on an internal page link and the browser should handle it.
-function routableLink(target: EventTarget | null): URL | null {
+function routableLink(target: EventTarget | null, siteBase?: string): URL | null {
   let el = target instanceof Element ? target : null;
   while (el && el !== document.body && el.tagName !== "A") el = el.parentElement;
   if (!el || el.tagName !== "A") return null;
@@ -447,8 +453,11 @@ function routableLink(target: EventTarget | null): URL | null {
     return null;
   }
   if (url.origin !== window.location.origin || !/^https?:$/.test(url.protocol)) return null;
+  const base = normalizeBase(siteBase);
+  if (base && url.pathname !== base && !url.pathname.startsWith(`${base}/`)) return null;
   // Skip build output that isn't a page.
-  if (url.pathname.startsWith("/_vellum/") || url.pathname.startsWith("/assets/")) return null;
+  const rel = stripSiteBase(url.pathname, siteBase);
+  if (rel.startsWith("/_vellum/") || rel.startsWith("/assets/")) return null;
   return url;
 }
 

@@ -309,8 +309,8 @@ export interface SearchParams {
 // Each index is fetched once per page load.
 const indexes = new Map<string, Promise<IndexedDoc[]>>();
 
-function loadIndex(locale: string, repo: string): Promise<IndexedDoc[]> {
-  const url = searchIndexPath(locale, repo);
+function loadIndex(locale: string, repo: string, siteBase?: string): Promise<IndexedDoc[]> {
+  const url = searchIndexPath(locale, repo, siteBase);
   let hit = indexes.get(url);
   if (!hit) {
     hit = fetch(url).then(async (res) => {
@@ -351,7 +351,7 @@ export async function search(config: VellumConfig, params: SearchParams): Promis
   const repoHits = await Promise.all(
     targets.map(async (repo) => {
       const repoParsed = parseQuery(q, resolveAliasMap(config.site, repo));
-      const docs = await loadIndex(params.locale, repo.slug);
+      const docs = await loadIndex(params.locale, repo.slug, config.site.base);
       return score(docs, repoParsed, repo.slug, repo.displayName, excerptOpts).slice(0, limit);
     }),
   );

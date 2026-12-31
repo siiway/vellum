@@ -1,8 +1,11 @@
 // The pages the build renders: every markdown file of every repo, per locale,
 // with the canonical URL it's served at.
 //
-// URLs are locale-first: `/{localePrefix}/{repoSlug}/{page}`. The homepage
-// repo's index is the landing page at `/{localePrefix}`.
+// URLs are locale-first: `/{localePrefix}/{repoSlug}/{page}` in multi-repo
+// mode, or `/{localePrefix}/{page}` when a repo has `mountAtRoot: true`
+// (single-repo mode). The homepage repo's index is the landing page at
+// `/{localePrefix}` (or `/` when unprefixed). All canonical URLs include
+// `site.base` when configured.
 
 import type {
   LocaleConfig,
@@ -12,7 +15,7 @@ import type {
   VellumConfig,
 } from "../shared/types";
 import { sourceLocale } from "../shared/types";
-import { landingPath } from "../shared/paths";
+import { landingPath, prependSiteBase, repoUrlPrefix, stripSiteBase } from "../shared/paths";
 import { defaultVersion, docsRootPrefix, listSourceFiles } from "./sources";
 
 // `/{prefix}`, or "" for a locale without one.
@@ -29,10 +32,13 @@ export function pageRoute(
   pagePath: string,
 ): RepoRoute {
   const base = localeBase(locale);
-  const canonicalUrl =
-    repo.slug === site.site.homepageRepo && pagePath === "index"
+  const repoSeg = repoUrlPrefix(repo);
+  const relUrl =
+    (repo.mountAtRoot || repo.slug === site.site.homepageRepo) && pagePath === "index"
       ? base || "/"
-      : `${base}/${repo.slug}${pagePath === "index" ? "" : `/${pagePath}`}`.replace(/\/+/g, "/");
+      : `${base}${repoSeg}${pagePath === "index" ? "" : `/${pagePath}`}`.replace(/\/+/g, "/") ||
+        "/";
+  const canonicalUrl = prependSiteBase(relUrl, site.site.base);
   return {
     repoSlug: repo.slug,
     repo,
@@ -110,15 +116,16 @@ function pagePathOf(path: string): string {
 
 // Where a page's HTML goes in the output: `{canonical}/index.html`, which
 // the assets server answers at `{canonical}` (html_handling:
-// "drop-trailing-slash").
-export function htmlFile(canonicalUrl: string): string {
-  const path = canonicalUrl.replace(/^\/+|\/+$/g, "");
+// "drop-trailing-slash"). Strips `site.base` so output always sits at the
+// root of `outDir`.
+export function htmlFile(canonicalUrl: string, base?: string): string {
+  const path = stripSiteBase(canonicalUrl, base).replace(/^\/+|\/+$/g, "");
   return path ? `${path}/index.html` : "index.html";
 }
 
 // The URL of a page's Markdown: the page's URL plus `.md`, and `/index.md`
 // for a page at `/`.
-export function markdownUrl(canonicalUrl: string): string {
-  const path = canonicalUrl.replace(/^\/+|\/+$/g, "");
-  return `/${path || "index"}.md`;
+export function markdownUrl(canonicalUrl: string, base?: string): string {
+  const path = stripSiteBase(canonicalUrl, base).replace(/^\/+|\/+$/g, "");
+  return prependSiteBase(`/${path || "index"}.md`, base);
 }

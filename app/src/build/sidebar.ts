@@ -18,6 +18,7 @@ import type {
 } from "../shared/types";
 import { localeSourcePrefix, sourceLocale } from "../shared/types";
 import { t } from "../shared/i18n";
+import { prependSiteBase, repoUrlPrefix } from "../shared/paths";
 import { isSafeHref } from "../shared/url";
 import { sanitizeSvg } from "./sanitize-svg";
 import { fetchFirstSourceFile, readSourceFile, listSourceFiles, docsRootPrefix } from "./sources";
@@ -86,21 +87,25 @@ async function buildSidebar(
   defaultLocaleCode: string,
   site?: VellumConfig,
 ): Promise<SidebarGroup[]> {
+  const siteBase = site?.site.base;
+  if (repo.sidebar?.length) {
+    return localize(repo.sidebar, repo, resolved, siteBase);
+  }
   let groups: SidebarGroup[] | null = null;
   const native = await tryLoadNative(repo);
   if (native) {
     const fromNative = pickNativeLocale(native, resolved.code, defaultLocaleCode);
-    if (fromNative) groups = localize(fromNative, repo.slug, resolved);
+    if (fromNative) groups = localize(fromNative, repo, resolved, siteBase);
   }
 
   if (!groups) {
     const vp = await tryLoadVitePress(repo, resolved);
-    if (vp) groups = localize(vp, repo.slug, resolved);
+    if (vp) groups = localize(vp, repo, resolved, siteBase);
   }
 
   if (!groups) {
     const locales = site?.site.locales ?? [locale, { code: defaultLocaleCode }];
-    groups = await buildFromTree(repo, resolved, locales, defaultLocaleCode);
+    groups = await buildFromTree(repo, resolved, locales, defaultLocaleCode, siteBase);
   }
   return groups;
 }
@@ -275,6 +280,7 @@ async function buildFromTree(
   resolved: LocaleResolution,
   locales: Pick<LocaleConfig, "code">[],
   defaultLocaleCode: string,
+  siteBase?: string,
 ): Promise<SidebarGroup[]> {
   const tree = await listSourceFiles(repo);
   const prefix = docsRootPrefix(repo.docsRoot);
@@ -308,6 +314,8 @@ async function buildFromTree(
   const groups = new Map<string, SidebarItem[]>();
 
   const urlPrefix = resolved.urlPrefix ? `/${resolved.urlPrefix}` : "";
+  const repoSegment = repoUrlPrefix(repo);
+  const repoRootUrl = prependSiteBase(`${urlPrefix}${repoSegment}` || "/", siteBase);
   function urlFor(name: string): string {
     // Strip a trailing `/index` so directory landing pages get clean URLs.
     const cleaned =
@@ -316,13 +324,11 @@ async function buildFromTree(
         : name.endsWith("/index")
           ? name.slice(0, -"/index".length)
           : name;
-    // Locale-first canonical: `/{urlPrefix}/{repoSlug}/{cleaned}`. Source
-    // path prefix (`localePath`) only applies to file-tree matching above;
-    // URLs use the URL-side prefix.
-    return (
-      `${urlPrefix}/${repo.slug}/${cleaned}`.replace(/\/+/g, "/").replace(/\/$/, "") ||
-      `${urlPrefix}/${repo.slug}`
-    );
+    // Locale-first canonical: `/{urlPrefix}/{repoSlug}/{cleaned}` (or without
+    // `/{repoSlug}` when `repo.mountAtRoot` is set).
+    const rel =
+      `${urlPrefix}${repoSegment}/${cleaned}`.replace(/\/+/g, "/").replace(/(.)\/$/, "$1") || "/";
+    return prependSiteBase(rel, siteBase);
   }
 
   const overviewLabel = t(resolved.code, "ui.sidebar.overview");
@@ -345,7 +351,7 @@ async function buildFromTree(
         leaf === "index" || leaf === "README"
           ? repo.displayName
           : titleCase(leaf.replace(/[-_]/g, " "));
-      rootItems.push({ text: display, link: urlFor(name) });
+      rootItems.push({ text: display, link });
     } else {
       // Nested page: group by first directory segment.
       const dir = parts[0]!;
@@ -356,7 +362,7 @@ async function buildFromTree(
         bucket = [];
         groups.set(dir, bucket);
       }
-      bucket.push({ text: display, link: urlFor(name) });
+      bucket.push({ text: display, link });
     }
   }
 
@@ -364,8 +370,8 @@ async function buildFromTree(
   // the file listing order; put Overview/index landing pages first.
   function sortItems(items: SidebarItem[]) {
     items.sort((a, b) => {
-      const aIsOverview = a.text === overviewLabel || a.link?.endsWith(`/${repo.slug}`);
-      const bIsOverview = b.text === overviewLabel || b.link?.endsWith(`/${repo.slug}`);
+      const aIsOverview = a.text === overviewLabel || a.link === repoRootUrl;
+      const bIsOverview = b.text === overviewLabel || b.link === repoRootUrl;
       if (aIsOverview && !bIsOverview) return -1;
       if (bIsOverview && !aIsOverview) return 1;
       return a.text.localeCompare(b.text);
@@ -417,13 +423,18 @@ function pickNativeLocale(
   return native.groups ?? null;
 }
 
-function rewriteRepoHref(href: string, repoSlug: string, resolved: LocaleResolution): string {
+function rewriteRepoHref(
+  href: string,
+  repo: Pick<RepoConfig, "slug" | "mountAtRoot">,
+  resolved: LocaleResolution,
+  siteBase?: string,
+): string {
   if (!isSafeHref(href)) return "";
   if (/^[a-z][a-z\d+.-]*:/i.test(href) || href.startsWith("//") || href.startsWith("#")) {
     return href;
   }
   const urlPrefix = resolved.urlPrefix;
-  const base = `${urlPrefix ? `/${urlPrefix}` : ""}/${repoSlug}`;
+  const base = `${urlPrefix ? `/${urlPrefix}` : ""}${repoUrlPrefix(repo)}`;
   const srcPrefix = resolved.srcPrefix;
 
   let path = href;
@@ -433,16 +444,18 @@ function rewriteRepoHref(href: string, repoSlug: string, resolved: LocaleResolut
     path = "/";
   }
 
-  if (path.startsWith("/")) return `${base}${path}`.replace(/\/+/g, "/");
-  return `${base}/${path}`.replace(/\/+/g, "/");
+  const combined = path.startsWith("/") ? `${base}${path}` : `${base}/${path}`;
+  const cleaned = combined.replace(/\/+/g, "/").replace(/(.)\/$/, "$1") || "/";
+  return prependSiteBase(cleaned, siteBase);
 }
 
 function localize(
   groups: SidebarGroup[],
-  repoSlug: string,
+  repo: Pick<RepoConfig, "slug" | "mountAtRoot">,
   resolved: LocaleResolution,
+  siteBase?: string,
 ): SidebarGroup[] {
-  const rewrite = (href: string) => rewriteRepoHref(href, repoSlug, resolved);
+  const rewrite = (href: string) => rewriteRepoHref(href, repo, resolved, siteBase);
 
   function mapItem(item: SidebarItem): SidebarItem {
     const link = item.link ? rewrite(item.link) || undefined : undefined;
@@ -460,17 +473,18 @@ function localize(
   }));
 }
 
-// Per-repo top navigation. Reads from either our native vellum.json (per-locale
-// `locales[code].nav` or top-level `nav`) or VitePress themeConfig.nav.
-// Localized so links land inside this repo + locale.
+// Per-repo top navigation. Reads from inline `repo.nav`, our native vellum.json
+// (per-locale `locales[code].nav` or top-level `nav`), or VitePress
+// themeConfig.nav. Localized so links land inside this repo + locale.
 export function loadRepoNav(
   repo: RepoConfig,
   locale: LocaleConfig,
   defaultLocaleCode: string,
+  site?: VellumConfig,
 ): Promise<NavItem[] | null> {
   const resolved = resolveLocale(locale, defaultLocaleCode, repo);
   return memo(`nav:${repo.slug}:${resolved.code}`, () =>
-    buildRepoNav(repo, resolved, defaultLocaleCode),
+    buildRepoNav(repo, resolved, defaultLocaleCode, site?.site.base),
   );
 }
 
@@ -496,14 +510,18 @@ async function buildRepoNav(
   repo: RepoConfig,
   resolved: LocaleResolution,
   defaultLocaleCode: string,
+  siteBase?: string,
 ): Promise<NavItem[] | null> {
+  if (repo.nav?.length) {
+    return localizeNav(repo.nav, repo, resolved, siteBase);
+  }
   let nav: NavItem[] | null = null;
 
   // 1. vellum.json native format (per-locale nav or top-level nav).
   const native = await tryLoadNative(repo);
   if (native) {
     const fromNative = pickNativeNav(native, resolved.code, defaultLocaleCode);
-    if (fromNative) nav = localizeNav(fromNative, repo.slug, resolved);
+    if (fromNative) nav = localizeNav(fromNative, repo, resolved, siteBase);
   }
 
   if (!nav) {
@@ -512,7 +530,7 @@ async function buildRepoNav(
     const items = config
       ? toNavItems(themeConfigField(config, vitePressLocaleKey(config, resolved), "nav"))
       : [];
-    if (items.length) nav = localizeNav(items, repo.slug, resolved);
+    if (items.length) nav = localizeNav(items, repo, resolved, siteBase);
   }
 
   return nav;
@@ -552,8 +570,13 @@ async function buildRepoSocialLinks(repo: RepoConfig): Promise<SocialLink[] | nu
   return null;
 }
 
-function localizeNav(items: NavItem[], repoSlug: string, resolved: LocaleResolution): NavItem[] {
-  const rewrite = (href: string) => rewriteRepoHref(href, repoSlug, resolved);
+function localizeNav(
+  items: NavItem[],
+  repo: Pick<RepoConfig, "slug" | "mountAtRoot">,
+  resolved: LocaleResolution,
+  siteBase?: string,
+): NavItem[] {
+  const rewrite = (href: string) => rewriteRepoHref(href, repo, resolved, siteBase);
 
   function mapItem(item: NavItem): NavItem {
     const link = item.link ? rewrite(item.link) || undefined : undefined;

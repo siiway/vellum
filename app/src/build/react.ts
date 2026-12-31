@@ -52,9 +52,10 @@ import type { ComponentType } from "react";
 import type { ReactComponentFiles, RepoConfig } from "../shared/types";
 import { reactFilePath } from "../shared/paths";
 import * as vellumModule from "../web/vellum";
-import { provideComponent } from "../web/repoComponents";
+import { setServerComponentResolver } from "../web/repoComponents";
 import type { ClientAssets } from "./assets";
-import { APP_ROOT, docsRootPrefix, readSourceBytes, readSourceFile } from "./sources";
+import { getBuildContext } from "./context";
+import { docsRootPrefix, isGitHub, readSourceBytes, readSourceFile, repoDir } from "./sources";
 import { memo } from "./memo";
 
 interface ReactComponentRef {
@@ -117,10 +118,6 @@ const ASSETS: Record<string, Loader> = Object.fromEntries(
   ].map((ext) => [ext, "file"]),
 );
 
-// Where the build installs the packages of repos, a directory per
-// package.json and bun.lock. Kept between builds.
-const PACKAGES_DIR = join(APP_ROOT, ".cache", "react-packages");
-
 // esbuild's output directory. Nothing is written there (`write: false`):
 // output paths are relative to it.
 const OUT = "out";
@@ -128,8 +125,20 @@ const OUT = "out";
 // Marks a resolve the plugin asks esbuild for, which the plugin leaves to it.
 const INNER = Symbol("vellum-inner");
 
-// Vellum's own packages: the engine's, for the build to render with.
-const appRequire = createRequire(join(APP_ROOT, "package.json"));
+// Vellum's own packages: the engine's, for the build to render with. Resolved
+// relative to this module so it works whether running from source or installed
+// inside a user's `node_modules/@siiway/vellum`.
+const appRequire = createRequire(import.meta.url);
+
+function fluentResolveDir(): string {
+  // Walk up above `@fluentui/react-components` so esbuild resolves the package
+  // from Vellum's own installation regardless of project cwd.
+  return dirname(dirname(dirname(appRequire.resolve(`${FLUENT}/package.json`))));
+}
+
+function packagesDir(): string {
+  return join(getBuildContext().cacheDir, "react-packages");
+}
 
 function loadReactComponents(repo: RepoConfig): Promise<ReactComponentRef[]> {
   return memo(`react:${repo.slug}`, async () => {
@@ -170,6 +179,7 @@ function loadReactComponents(repo: RepoConfig): Promise<ReactComponentRef[]> {
 export function bundleReactComponents(
   repo: RepoConfig,
   assets: ClientAssets,
+  siteBase?: string,
 ): Promise<ReactBundle> {
   return memo(`react-bundle:${repo.slug}`, async () => {
     const bundle: ReactBundle = { files: new Map(), components: {}, server: "" };
@@ -182,21 +192,26 @@ export function bundleReactComponents(
     );
     const specOf = new Map([...engine].map(([spec, url]) => [url, spec]));
     const defaults = new Set(assets.engine.defaults);
-    const browser = repoModules(repo, components, packages, engine, defaults, false);
+    const workDir = getBuildContext().rootDir;
+    const browser = repoModules(repo, components, packages, engine, defaults, false, workDir);
 
-    const js = await run(repo, {
-      entryPoints: components.map((c) => ({ in: `component:${c.name}`, out: c.name })),
-      entryNames: "[name]",
-      chunkNames: "chunk-[hash]",
-      splitting: true,
-      plugins: [browser],
-    });
+    const js = await run(
+      repo,
+      {
+        entryPoints: components.map((c) => ({ in: `component:${c.name}`, out: c.name })),
+        entryNames: "[name]",
+        chunkNames: "chunk-[hash]",
+        splitting: true,
+        plugins: [browser],
+      },
+      workDir,
+    );
     // esbuild's stylesheets each hold all a component imports, so one that
     // two components import would load twice. Each is built on its own below.
     for (const file of js.outputFiles) {
-      if (file.path.endsWith(".js")) bundle.files.set(outName(file.path), file.text);
+      if (file.path.endsWith(".js")) bundle.files.set(outName(file.path, workDir), file.text);
     }
-    const url = (key: string) => reactFilePath(repo.slug, outName(key));
+    const url = (key: string) => reactFilePath(repo.slug, outName(key, workDir), siteBase);
 
     // The stylesheets the components' modules import (not those they
     // @import), and those each one's CSS holds, in their order there.
@@ -229,16 +244,20 @@ export function bundleReactComponents(
     const sheets = [...new Set([...styles.values()].flat())];
     if (sheets.length) {
       const names = new Set<string>();
-      const css = await run(repo, {
-        entryPoints: sheets.map((sheet) => {
-          let name = posix.basename(sheet, ".css").replace(/[^\w-]/g, "_") || "style";
-          while (names.has(name.toLowerCase())) name += "_";
-          names.add(name.toLowerCase());
-          return { in: sheet, out: name };
-        }),
-        entryNames: "[name]-[hash]",
-        plugins: [browser],
-      });
+      const css = await run(
+        repo,
+        {
+          entryPoints: sheets.map((sheet) => {
+            let name = posix.basename(sheet, ".css").replace(/[^\w-]/g, "_") || "style";
+            while (names.has(name.toLowerCase())) name += "_";
+            names.add(name.toLowerCase());
+            return { in: sheet, out: name };
+          }),
+          entryNames: "[name]-[hash]",
+          plugins: [browser],
+        },
+        workDir,
+      );
       const fileOf = new Map<string, string>();
       for (const [key, output] of Object.entries(css.metafile.outputs)) {
         if (output.entryPoint) fileOf.set(output.entryPoint, url(key));
@@ -246,7 +265,7 @@ export function bundleReactComponents(
       // The stylesheets, and the images and fonts their url()s point to.
       for (const file of css.outputFiles) {
         bundle.files.set(
-          outName(file.path),
+          outName(file.path, workDir),
           file.path.endsWith(".css") ? file.text : file.contents,
         );
       }
@@ -257,11 +276,15 @@ export function bundleReactComponents(
 
     // For the build: one CommonJS module, whose requires of the engine's
     // packages get Vellum's.
-    const server = await run(repo, {
-      entryPoints: [{ in: "server:", out: "server" }],
-      format: "cjs",
-      plugins: [repoModules(repo, components, packages, engine, defaults, true)],
-    });
+    const server = await run(
+      repo,
+      {
+        entryPoints: [{ in: "server:", out: "server" }],
+        format: "cjs",
+        plugins: [repoModules(repo, components, packages, engine, defaults, true, workDir)],
+      },
+      workDir,
+    );
     bundle.server = server.outputFiles.find((f) => f.path.endsWith(".js"))!.text;
     return bundle;
   });
@@ -270,11 +293,12 @@ export function bundleReactComponents(
 async function run(
   repo: RepoConfig,
   options: BuildOptions,
+  workDir: string,
 ): Promise<{ outputFiles: OutputFile[]; metafile: Metafile }> {
   let result;
   try {
     result = await build({
-      absWorkingDir: APP_ROOT,
+      absWorkingDir: workDir,
       outdir: OUT,
       write: false,
       metafile: true,
@@ -327,8 +351,8 @@ function staticImports(outputs: Metafile["outputs"], key: string): string[] {
 }
 
 // The name of an output file in the repo's directory, from its path.
-function outName(path: string): string {
-  return relative(join(APP_ROOT, OUT), resolve(APP_ROOT, path)).split(sep).join("/");
+function outName(path: string, workDir: string): string {
+  return relative(join(workDir, OUT), resolve(workDir, path)).split(sep).join("/");
 }
 
 // --- Modules ------------------------------------------------------------------
@@ -346,6 +370,7 @@ function repoModules(
   // The specifiers of the engine modules with a default export: React's.
   engineDefaults: ReadonlySet<string>,
   server: boolean,
+  workDir: string,
 ): Plugin {
   const paths = new Map(components.map((c) => [c.name, c.path]));
   const enginePackages = new Set([...engine.keys()].map(packageName));
@@ -418,7 +443,7 @@ function repoModules(
           if (path.startsWith("repo:")) {
             return { path: path.slice("repo:".length), namespace: "repo" };
           }
-          const full = resolve(APP_ROOT, path);
+          const full = resolve(workDir, path);
           if (packages && (await inside(packages.real, full))) return { path: full };
           return { errors: [{ text: `can't find "${path}"` }] };
         }
@@ -465,7 +490,11 @@ function repoModules(
             return { path: engine.get(path)!, external: true, sideEffects: false };
           }
           // Fluent's re-exports, from Vellum's copy.
-          const found = await b.resolve(path, { kind, resolveDir: APP_ROOT, pluginData: INNER });
+          const found = await b.resolve(path, {
+            kind,
+            resolveDir: fluentResolveDir(),
+            pluginData: INNER,
+          });
           if (found.errors.length) return { errors: [{ text: `can't import "${path}"` }] };
           return { path: found.path, namespace: "fluent", sideEffects: false };
         }
@@ -606,12 +635,26 @@ async function installPackages(repo: RepoConfig): Promise<Packages | null> {
   const root = docsRootPrefix(repo.docsRoot);
   const manifest = await readSourceFile(repo, `${root}package.json`);
   const lockfile = await readSourceFile(repo, `${root}bun.lock`);
-  if (manifest === null || lockfile === null) return null;
+  if (manifest === null || lockfile === null) {
+    // For local repos owned by the project itself, allow resolving packages
+    // from an existing local `node_modules` (so Node/npm/pnpm users don't
+    // need a `bun.lock` inside `docs/`). Remote GitHub repos strictly require
+    // an isolated lockfile-verified install.
+    if (!isGitHub(repo)) {
+      const localDirs = [repoDir(repo), getBuildContext().rootDir];
+      for (const candidate of localDirs) {
+        if (existsSync(join(candidate, "node_modules"))) {
+          return { dir: candidate, real: await realpath(candidate) };
+        }
+      }
+    }
+    return null;
+  }
   checkManifest(manifest, `${root}package.json`);
   checkLockfile(lockfile, `${root}bun.lock`);
 
   const hash = createHash("sha256").update(manifest).update("\0").update(lockfile).digest("hex");
-  const dir = join(PACKAGES_DIR, hash.slice(0, 16));
+  const dir = join(packagesDir(), hash.slice(0, 16));
   const done = join(dir, ".installed");
   if (!existsSync(done)) {
     await rm(dir, { recursive: true, force: true });
@@ -819,10 +862,15 @@ export function checkLockfile(text: string, path: string): void {
   }
 }
 
+function bunExecutable(): string {
+  if ("Bun" in globalThis) return process.execPath;
+  return process.platform === "win32" ? "bun.exe" : "bun";
+}
+
 function bunInstall(dir: string): Promise<void> {
   return new Promise((done, fail) => {
     execFile(
-      process.execPath,
+      bunExecutable(),
       ["install", "--frozen-lockfile", "--production", "--ignore-scripts"],
       { cwd: dir, maxBuffer: 64 * 1024 * 1024, timeout: 10 * 60 * 1000 },
       (err, stdout, stderr) => {
@@ -935,10 +983,16 @@ export function importReactComponents(repo: RepoConfig, bundle: ReactBundle): vo
       },
     );
   }
+  setServerComponentResolver((url) => getBuildContext().serverComponents.get(url));
+  const registry = getBuildContext().serverComponents;
   for (const [name, files] of Object.entries(bundle.components)) {
-    const component = module.exports.default?.[name];
+    const component = module.exports.default?.[name] as ComponentType<Record<string, unknown>>;
     if (!component)
       throw new Error(`The React component ${name} of ${repo.slug} exports no component`);
-    provideComponent(files, component as ComponentType<Record<string, unknown>>);
+    registry.set(files.js[0]!, {
+      loaded: component,
+      lazy: component,
+      loading: Promise.resolve(component),
+    });
   }
 }

@@ -5,8 +5,9 @@ description: "Every field in vellum.config.json explained, with examples."
 
 # Configuration reference
 
-Vellum's build reads one file: `app/vellum.config.json`.
-Its shape is fully described by a JSON Schema at
+Vellum's build reads `vellum.config.ts` (or `.mts`, `.mjs`, `.js`, `.json`)
+at the project root — or runs zero-config in single-repo mode when none is
+present. The JSON shape is fully described by a JSON Schema at
 `src/shared/site-schema.json` — modern editors will autocomplete and validate
 the config when you keep the `"$schema": "./src/shared/site-schema.json"` line
 at the top.
@@ -24,34 +25,61 @@ by `bun run gen:schema`; edit the types if you add new fields.
     /* SiteConfig */
   },
   "repos": [
-    /* RepoConfig, ... */
+    /* RepoConfig, ... (optional; omit for single-repo mode) */
   ],
   "nav": [
     /* NavItem, ... */
-  ]
+  ],
+  "host": "cloudflare",
+  "diagrams": { "kroki": true }
 }
 ```
 
-`site` and `repos` are required; `nav` is optional and is the **site-level**
-top navigation (each repo can override it with `vellum.json#nav`).
+When `repos` is omitted, Vellum runs in **single-repo mode**: it reads from
+`docs/` (or the project root if `docs/` doesn't exist, overridable via
+top-level `docsRoot`), serves pages directly at `/` and `/getting-started`
+(without a `/{slug}` segment), and defaults `host` to `"static"`. You can also
+set single-repo shorthands (`docsRoot`, `sidebar`, `editLinkPattern`,
+`localeDirs`, `landingPage`) directly at the top level.
+
+`nav` is optional and is the **site-level** top navigation (each repo can
+override it with inline `nav`, `vellum.json#nav`, or VitePress
+`themeConfig.nav`).
+
+`host` chooses which platform files the build writes: `"cloudflare"` or
+`"netlify"` emit `_redirects` and `_headers`; `"static"` and `"vercel"` emit
+plain static output without Cloudflare-specific files. Defaults to `"static"`
+in single-repo mode and `"cloudflare"` when `repos` is configured.
+
+`diagrams.kroki` controls build-time Mermaid SVG rendering via Kroki. It
+defaults to `false` (client-side Mermaid rendering, no external network calls)
+so private docs aren't sent to a third-party service. Set `true` to use
+`https://kroki.io` (or `VELLUM_KROKI_URL`), or pass a custom Kroki origin URL.
 
 ## SiteConfig
 
-| Field           | Required | Notes                                                                               |
-| --------------- | :------: | ----------------------------------------------------------------------------------- |
-| `title`         |    ✓     | Brand name in the NavBar and `<title>` suffix.                                      |
-| `homepageRepo`  |    ✓     | Slug of the repo whose root is the landing page, served at `/{prefix}`.             |
-| `defaultLocale` |    ✓     | Locale that URLs without a locale prefix go to, and `/` falls back to.              |
-| `locales`       |    ✓     | `[ { code, label, prefix } ]`. An empty `prefix` serves the locale without one.     |
-| `tagline`       |          | Shown on landing pages with the `home` layout.                                      |
-| `logo`          |          | URL of the site logo.                                                               |
-| `favicon`       |          | URL of the favicon.                                                                 |
-| `themeColor`    |          | Accent hex (buttons, links, focus) and `<meta name="theme-color">`, e.g. `#0078d4`. |
-| `footer`        |          | Footer text rendered below every page.                                              |
-| `url`           |          | Public origin, e.g. `https://docs.example.com`. See below.                          |
-| `socialLinks`   |          | NavBar icon links, `[ { icon, link, ariaLabel? } ]`, as in VitePress.               |
-| `searchAliases` |          | Search synonyms, `{ term: [synonyms] }`. See [Search](./search#synonyms).           |
-| `contentSignal` |          | How AI may use the content, `{ search, "ai-input", "ai-train" }`. See below.        |
+| Field           | Required | Notes                                                                                     |
+| --------------- | :------: | ----------------------------------------------------------------------------------------- |
+| `title`         |    ✓¹    | Brand name in the NavBar and `<title>` suffix (inferred from `package.json` if omitted).  |
+| `homepageRepo`  |    ✓¹    | Slug of the repo whose root is the landing page, served at `/{prefix}`.                   |
+| `defaultLocale` |    ✓¹    | Locale that URLs without a locale prefix go to, and `/` falls back to.                    |
+| `locales`       |    ✓¹    | `[ { code, label, prefix } ]`. An empty `prefix` serves the locale without one.           |
+| `base`          |          | Subpath base URL when hosted under a prefix (e.g. `"/my-repo/"`). Defaults to `"/"`.      |
+| `tagline`       |          | Shown on landing pages with the `home` layout.                                            |
+| `logo`          |          | URL of the site logo.                                                                     |
+| `favicon`       |          | URL of the favicon.                                                                       |
+| `themeColor`    |          | Accent hex (buttons, links, focus) and `<meta name="theme-color">`, e.g. `#0078d4`.       |
+| `footer`        |          | Footer text rendered below every page.                                                    |
+| `url`           |          | Public origin, e.g. `https://docs.example.com`. See below.                                |
+| `lastUpdated`   |          | Read git commit timestamps for "Last updated" (defaults to `true`, local and GitHub).     |
+| `head`          |          | Extra `<head>` elements as `[tag, attrs, content?]` tuples, as in VitePress.              |
+| `customCss`     |          | Project-relative CSS files copied into `/assets/` and linked in every page's `<head>`.    |
+| `socialLinks`   |          | NavBar icon links, `[ { icon, link, ariaLabel? } ]`, as in VitePress.                     |
+| `searchAliases` |          | Search synonyms, `{ term: [synonyms] }`. See [Search](./search#synonyms).                 |
+| `contentSignal` |          | How AI may use the content, `{ search, "ai-input", "ai-train" }`. See below.              |
+
+¹ Optional in single-repo / zero-config mode: Vellum supplies sensible
+defaults (`en` with empty prefix, inferred title, and root-mounted local docs).
 
 `url` makes the canonical, Open Graph and hreflang URLs in each page's head
 absolute, and is what the sitemap and the
@@ -104,6 +132,9 @@ sources for your handbook and landing page.
 | `excludeFromSearch` |          | Leaves the repo out of cross-repo search, e.g. the homepage repo.                      |
 | `socialLinks`       |          | NavBar icon links inside this repo, instead of the site's.                             |
 | `searchAliases`     |          | Search synonyms for this repo, on top of the site's.                                   |
+| `mountAtRoot`       |          | Serves this repo at `/{prefix}/{page}` without a `/{slug}` URL segment.                |
+| `sidebar`           |          | Inline sidebar groups, taking precedence over `vellum.json` and VitePress config.      |
+| `nav`               |          | Inline per-repo top navigation override.                                               |
 
 ¹ Conditionally required: the JSON schema enforces `owner` / `repo` / `branch`
 when `source` is `"github"` (or omitted).
@@ -146,10 +177,10 @@ precedence when a reader is inside that repo.
 
 The build reads these from its environment:
 
-| Var                   |      Default       | Purpose                                                                                     |
-| --------------------- | :----------------: | ------------------------------------------------------------------------------------------- |
-| `VELLUM_GITHUB_TOKEN` |       empty        | Token for cloning private repos. Public repos don't need it.                                |
-| `VELLUM_KROKI_URL`    | `https://kroki.io` | Override the Kroki endpoint for mermaid rendering. Self-hosters can point at their own one. |
+| Var                   | Default | Purpose                                                                                             |
+| --------------------- | :-----: | --------------------------------------------------------------------------------------------------- |
+| `VELLUM_GITHUB_TOKEN` |  empty  | Token for cloning private repos. Public repos don't need it.                                        |
+| `VELLUM_KROKI_URL`    |  empty  | Kroki endpoint for build-time Mermaid SVGs (enables Kroki unless `diagrams.kroki` is `false`).      |
 
 In GitHub Actions, set `VELLUM_GITHUB_TOKEN` as a repository secret; the
 workflows pass it to the build. The deployed site needs no variables or

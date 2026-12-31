@@ -9,7 +9,7 @@
 
 import { useEffect, useRef } from "react";
 import { useVellum } from "../context";
-import { vueComponentPath } from "../../shared/paths";
+import { prependSiteBase, repoUrlPrefix, vueComponentPath } from "../../shared/paths";
 import { isUnsafePropKey } from "../../shared/url";
 import { format } from "../../shared/i18n";
 
@@ -64,11 +64,16 @@ export function VueIslands() {
 
       // Shim for `import { useData } from "vitepress"`. Returns the bits Vue
       // components commonly need; expand if components reach for more.
+      const siteBase = data.config.site.base;
+      const vpBase = prependSiteBase(
+        repoUrlPrefix(data.route.repo ?? { slug: repoSlug }) || "/",
+        siteBase,
+      );
       const vitepressShim = {
         useData: () => ({
           lang: ref(locale),
           isDark: darkRef,
-          site: ref({ base: `/${repoSlug}/`, lang: locale }),
+          site: ref({ base: vpBase.endsWith("/") ? vpBase : `${vpBase}/`, lang: locale }),
           theme: ref({}),
           page: ref({}),
           frontmatter: ref(data.page.meta.frontmatter ?? {}),
@@ -88,7 +93,7 @@ export function VueIslands() {
           // each registered component's source; nothing else is loadable.
           const component = components.find((c) => c.path === url);
           if (!component) throw new Error(`${url} is not a registered component`);
-          const res = await fetch(vueComponentPath(repoSlug, component.name));
+          const res = await fetch(vueComponentPath(repoSlug, component.name, siteBase));
           if (!res.ok) throw new Error(`Failed to load ${url}: ${res.status}`);
           return await res.text();
         },

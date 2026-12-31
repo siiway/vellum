@@ -40,11 +40,20 @@ dist/site/
   _vellum/search/{locale}/{repo}.json   搜索索引
   _vellum/vue/{repo}/{Name}.vue    页面挂载的 Vue 组件
   _vellum/react/{repo}/            页面渲染的 React 组件、它们共享的 chunk 和样式表
-  _redirects, _headers             由 Cloudflare 应用
+  _vellum/media/{repo}/            文档仓库中引用的相对图片（以及非根仓库的
+                                   `public/` 图片）；SVG 会经过净化处理
+  _redirects, _headers             由 Cloudflare / Netlify 应用（当 `host` 为
+                                   `"cloudflare"` 或 `"netlify"` 时写出）
   robots.txt, sitemap.xml
   .well-known/                     给 AI 智能体的文件，见下文
-  assets/                          客户端 bundle，以及 React 组件使用的引擎
+  assets/                          客户端 bundle、自定义 CSS，以及 React 组件引擎
 ```
+
+在单仓库（`mountAtRoot`）模式下，`{docsRoot}/public/` 下的文件会直接复制到
+`dist/site/` 根目录（跳过 Vellum 保留的 `_vellum`、`assets`、`_redirects` 与
+`_headers` 路径）。Markdown 或 frontmatter 中引用的相对图片（`./diagram.png`、
+`../img/shot.svg`）会自动复制到 `_vellum/media/{repo}/`，且 `.svg` 文件会去除
+潜在脚本。
 
 每个页面的 HTML 都是完整的：预渲染的标记、样式和 SEO head，不运行 JavaScript
 也能阅读。页面内容只存在于 HTML 中。客户端从 `_vellum/hydrate/` 下该页面的 JSON
@@ -63,13 +72,13 @@ JavaScript 的块（代码块、标签页、pivot、组件），但不含 HTML �
 
 ### 外部服务
 
-| 服务   | 用途                        | 可配置项                              |
-| ------ | --------------------------- | ------------------------------------- |
-| GitHub | 克隆文档仓库                | `VELLUM_GITHUB_TOKEN`（私有仓库）     |
-| Kroki  | Mermaid 图表（浅色 + 深色） | `VELLUM_KROKI_URL` 环境变量（自部署） |
+| 服务   | 用途                                | 可配置项                                     |
+| ------ | ----------------------------------- | -------------------------------------------- |
+| GitHub | 克隆文档仓库                        | `VELLUM_GITHUB_TOKEN`（私有仓库）            |
+| Kroki  | 可选 Mermaid 图表预渲染（浅+深色） | `diagrams.kroki` 配置或 `VELLUM_KROKI_URL`   |
 
-两者都只在构建时使用。如果 Kroki 不可达，图表会不带 SVG 发布，由读者的浏览器用
-mermaid 渲染。
+两者都只在构建时使用。Kroki 默认关闭（启用时会缓存到 `.cache/kroki/`）；
+关闭或不可达时，图表由读者的浏览器用 Mermaid 本地渲染。
 
 ## 缓存
 

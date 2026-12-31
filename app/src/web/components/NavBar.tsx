@@ -32,7 +32,12 @@ import {
 } from "@fluentui/react-icons";
 import { useEffect, useState } from "react";
 import { useVellum, type ThemeMode } from "../context";
-import { canonicalHref } from "../../shared/paths";
+import {
+  canonicalHref,
+  localizeConfigHref,
+  prependSiteBase,
+  repoUrlPrefix,
+} from "../../shared/paths";
 import { isSafeHref } from "../../shared/url";
 import { localeSourcePrefix, type NavItem } from "../../shared/types";
 import { getSocialIconSvg, defaultSocialLabel } from "./SocialIcons";
@@ -285,13 +290,16 @@ export function NavBar({ onOpenSearch, onOpenSidebar, mobileMenuMode = "sidebar"
 
   // Every internal link here is canonical and in the reader's locale, so a
   // click loads the page in place (no redirect, no reload) and a zh reader
-  // stays in zh. The brand goes to the landing page, the repo crumb to the
-  // current repo's home. URL shape is locale-first:
-  // `/{localePrefix}/{repoSlug}` — matches MS Learn convention.
+  // stays in zh. `repoNav` is already localized by the build; fallback
+  // `config.nav` items are localized into the active locale + `site.base`.
   const local = (href: string) => canonicalHref(href, data.config, data.route.localeCode);
+  const localNav = (href: string) =>
+    data.repoNav
+      ? canonicalHref(href, data.config, data.route.localeCode)
+      : localizeConfigHref(href, data.config, data.route.localeCode);
   const localItem = (item: NavItem): NavItem => ({
     ...item,
-    link: item.link && local(item.link),
+    link: item.link && localNav(item.link),
     items: item.items?.map(localItem),
   });
   // Built with the reader's prefix: an unprefixed link belongs to a locale
@@ -299,9 +307,11 @@ export function NavBar({ onOpenSearch, onOpenSidebar, mobileMenuMode = "sidebar"
   const localePrefix =
     data.config.site.locales.find((l) => l.code === data.route.localeCode)?.prefix ?? "";
   const prefix = localePrefix ? `/${localePrefix}` : "";
-  const homepageHref = local(`${prefix}/${site.homepageRepo}`);
-  const repoHref = data.route.repoSlug ? local(`${prefix}/${data.route.repoSlug}`) : homepageHref;
+  const homepageHref = local(prependSiteBase(prefix || "/", site.base));
   const repo = data.route.repo;
+  const repoHref = repo
+    ? local(prependSiteBase(`${prefix}${repoUrlPrefix(repo)}` || "/", site.base))
+    : homepageHref;
   // The page's path in the docs, locale directory included, for activeMatch.
   const srcDir = localeSourcePrefix(
     { code: data.route.localeCode },
@@ -315,7 +325,9 @@ export function NavBar({ onOpenSearch, onOpenSidebar, mobileMenuMode = "sidebar"
     <header className={styles.root}>
       <div className={styles.brandGroup}>
         <Link href={homepageHref} className={styles.brand} appearance="subtle">
-          {site.logo && <Image src={site.logo} alt="" className={styles.logo} />}
+          {site.logo && (
+            <Image src={prependSiteBase(site.logo, site.base)} alt="" className={styles.logo} />
+          )}
           <Text className={styles.brandText}>{site.title}</Text>
         </Link>
         {repo && !repo.hideInBrand && (
@@ -328,7 +340,13 @@ export function NavBar({ onOpenSearch, onOpenSidebar, mobileMenuMode = "sidebar"
               className={mergeClasses(styles.brand, styles.brandRepo)}
               appearance="subtle"
             >
-              {repo.logo && <Image src={repo.logo} alt="" className={styles.logoSmall} />}
+              {repo.logo && (
+                <Image
+                  src={prependSiteBase(repo.logo, site.base)}
+                  alt=""
+                  className={styles.logoSmall}
+                />
+              )}
               <Text className={styles.brandRepoText}>{repo.displayName}</Text>
             </Link>
           </>
@@ -556,20 +574,19 @@ function LocalePicker() {
   if (data.config.site.locales.length <= 1) return null;
 
   const currentLocale = data.route.localeCode;
-  const { repoSlug, pagePath } = data.route;
+  const { repoSlug, pagePath, repo } = data.route;
+  const siteBase = data.config.site.base;
+  const repoSeg = repoSlug && !repo?.mountAtRoot ? `/${repoSlug}` : "";
   // The page's URL after the locale prefix, in its canonical short form:
-  //   - homepageRepo's index → "" (no slug, no "index" segment)
+  //   - homepageRepo's index (or root-mounted repo's index) → ""
   //   - any other repo's index → `/{slug}` (no trailing "index")
   //   - a page of no repo → `/search`, `/languages`, or "" for the 404
-  // Without these the link would be `/zh/homepage/index`, which is the
-  // long form and immediately bounces through two redirects before
-  // landing at `/zh`.
   const page =
     pagePath === "index"
-      ? repoSlug && repoSlug !== data.config.site.homepageRepo
+      ? repoSlug && !repo?.mountAtRoot && repoSlug !== data.config.site.homepageRepo
         ? `/${repoSlug}`
         : ""
-      : `${repoSlug ? `/${repoSlug}` : ""}/${pagePath}`;
+      : `${repoSeg}/${pagePath}`;
 
   // A page of no repo keeps its state in its query (the search page's ?q=
   // and ?repo=, the languages page's ?page=), so the query goes along. Read
@@ -579,7 +596,7 @@ function LocalePicker() {
   function linkFor(localeCode: string): string {
     const locale = data.config.site.locales.find((l) => l.code === localeCode)!;
     const prefix = locale.prefix ? `/${locale.prefix}` : "";
-    return (`${prefix}${page}` || "/") + carried();
+    return prependSiteBase(`${prefix}${page}` || "/", siteBase) + carried();
   }
 
   // Link to /{currentPrefix}/languages, threading the current page through
@@ -587,7 +604,7 @@ function LocalePicker() {
   // rather than the locale's home.
   function languagesPageUrl(): string {
     const prefix = data.config.site.locales.find((l) => l.code === currentLocale)?.prefix;
-    const base = prefix ? `/${prefix}/languages` : "/languages";
+    const base = prependSiteBase(prefix ? `/${prefix}/languages` : "/languages", siteBase);
     return `${base}?page=${encodeURIComponent((page || "/") + carried())}`;
   }
 

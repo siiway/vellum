@@ -5,10 +5,11 @@ description: "vellum.config.json 的每个字段都有解释，附带示例。"
 
 # 配置参考
 
-Vellum 的构建只读一个文件：`app/vellum.config.json`。它的形状
-被位于 `src/shared/site-schema.json` 的 JSON Schema 完整描述——只要在
-文件顶部保留 `"$schema": "./src/shared/site-schema.json"` 这一行，现代
-编辑器就会在编辑配置时自动补全和校验。
+Vellum 构建时会从项目根目录读取 `vellum.config.ts`（或 `.mts`、`.mjs`、`.js`、`.json`）；
+如果没有配置文件，则以零配置单仓库模式运行。JSON 格式的形状由位于
+`src/shared/site-schema.json` 的 JSON Schema 完整描述——只要在文件顶部保留
+`"$schema": "./src/shared/site-schema.json"` 这一行，现代编辑器就会在编辑配置时
+自动补全和校验。
 
 这份 schema 是由 `bun run gen:schema` 从
 [`src/shared/types.ts`](https://github.com/siiway/vellum/blob/main/app/src/shared/types.ts)
@@ -23,34 +24,56 @@ Vellum 的构建只读一个文件：`app/vellum.config.json`。它的形状
     /* SiteConfig */
   },
   "repos": [
-    /* RepoConfig, ... */
+    /* RepoConfig, ...（可选；省略即进入单仓库模式） */
   ],
   "nav": [
     /* NavItem, ... */
-  ]
+  ],
+  "host": "cloudflare",
+  "diagrams": { "kroki": true }
 }
 ```
 
-`site` 和 `repos` 必填；`nav` 可选，是 **站点级别** 的顶部导航
-（每个仓库可以通过 `vellum.json#nav` 覆盖它）。
+省略 `repos` 时，Vellum 会进入 **单仓库模式**：默认读取 `docs/`（不存在则读取项目根目录，
+可通过顶层 `docsRoot` 覆盖），页面直接挂载在 `/` 和 `/getting-started`（不带 `/{slug}`
+路径段），且 `host` 默认为 `"static"`。单仓库简写字段（`docsRoot`、`sidebar`、
+`editLinkPattern`、`localeDirs`、`landingPage`）都可以直接写在顶层。
+
+`nav` 可选，是 **站点级别** 的顶部导航（每个仓库可以通过内联 `nav`、`vellum.json#nav`
+或 VitePress 的 `themeConfig.nav` 覆盖它）。
+
+`host` 控制构建输出哪些平台配置文件：`"cloudflare"` 和 `"netlify"` 会写出 `_redirects`
+与 `_headers`；`"static"` 和 `"vercel"` 只输出纯静态文件。单仓库模式默认为 `"static"`，
+显式配置 `repos` 时默认为 `"cloudflare"`。
+
+`diagrams.kroki` 控制构建时是否通过 Kroki 预渲染 Mermaid SVG。默认为 `false`
+（由浏览器本地渲染 Mermaid，不发出外部网络请求），以免私有文档被发送到第三方服务。
+设为 `true` 可使用 `https://kroki.io`（或 `VELLUM_KROKI_URL`），也可直接传入自部署的
+Kroki 源地址。
 
 ## SiteConfig
 
-| 字段            | 必填 | 说明                                                                       |
-| --------------- | :--: | -------------------------------------------------------------------------- |
-| `title`         |  ✓   | NavBar 中的品牌名以及 `<title>` 后缀。                                     |
-| `homepageRepo`  |  ✓   | 充当主页的仓库 slug，主页位于 `/{prefix}`。                                |
-| `defaultLocale` |  ✓   | 没有语言前缀的 URL 所去的语言，也是 `/` 最后的回退。                       |
-| `locales`       |  ✓   | `[ { code, label, prefix } ]`。`prefix` 为空表示该语言的 URL 不带前缀。    |
-| `tagline`       |      | 在 `home` 布局的落地页上显示。                                             |
-| `logo`          |      | 站点 logo 的 URL。                                                         |
-| `favicon`       |      | favicon 的 URL。                                                           |
-| `themeColor`    |      | 强调色（按钮、链接、焦点）及 `<meta name="theme-color">`，例如 `#0078d4`。 |
-| `footer`        |      | 每个页面底部展示的页脚文字。                                               |
-| `url`           |      | 站点的公开源地址，例如 `https://docs.example.com`。见下文。                |
-| `socialLinks`   |      | NavBar 中的图标链接，`[ { icon, link, ariaLabel? } ]`，同 VitePress。      |
-| `searchAliases` |      | 搜索同义词，`{ 词: [同义词] }`。见 [搜索](./search#同义词)。               |
-| `contentSignal` |      | AI 可以如何使用内容，`{ search, "ai-input", "ai-train" }`。见下文。        |
+| 字段            | 必填 | 说明                                                                           |
+| --------------- | :--: | ------------------------------------------------------------------------------ |
+| `title`         |  ✓¹  | NavBar 中的品牌名以及 `<title>` 后缀（省略时从 `package.json` 或目录名推断）。 |
+| `homepageRepo`  |  ✓¹  | 充当主页的仓库 slug，主页位于 `/{prefix}`。                                    |
+| `defaultLocale` |  ✓¹  | 没有语言前缀的 URL 所去的语言，也是 `/` 最后的回退。                           |
+| `locales`       |  ✓¹  | `[ { code, label, prefix } ]`。`prefix` 为空表示该语言的 URL 不带前缀。        |
+| `base`          |      | 部署在子路径时的基础路径（例如 `"/my-repo/"`）。默认为 `"/"`。                 |
+| `tagline`       |      | 在 `home` 布局的落地页上显示。                                                 |
+| `logo`          |      | 站点 logo 的 URL。                                                             |
+| `favicon`       |      | favicon 的 URL。                                                               |
+| `themeColor`    |      | 强调色（按钮、链接、焦点）及 `<meta name="theme-color">`，例如 `#0078d4`。     |
+| `footer`        |      | 每个页面底部展示的页脚文字。                                                   |
+| `url`           |      | 站点的公开源地址，例如 `https://docs.example.com`。见下文。                    |
+| `lastUpdated`   |      | 是否从 git 提交历史读取页面"最后更新"时间（默认 `true`，同时支持本地和 GitHub）。 |
+| `head`          |      | 附加到每个 HTML `<head>` 的标签元组 `[tag, attrs, content?]`，同 VitePress。   |
+| `customCss`     |      | 相对项目根目录的 CSS 文件路径，构建时复制到 `/assets/` 并在 `<head>` 中引入。  |
+| `socialLinks`   |      | NavBar 中的图标链接，`[ { icon, link, ariaLabel? } ]`，同 VitePress。          |
+| `searchAliases` |      | 搜索同义词，`{ 词: [同义词] }`。见 [搜索](./search#同义词)。                   |
+| `contentSignal` |      | AI 可以如何使用内容，`{ search, "ai-input", "ai-train" }`。见下文。            |
+
+¹ 单仓库 / 零配置模式下均为可选：Vellum 会自动填充默认值（无前缀的 `en` 语言、推断的标题与根挂载本地文档）。
 
 `url` 让每个页面 head 中的 canonical、Open Graph 和 hreflang URL 成为绝对地址，
 sitemap 和 [给 AI 智能体的文件](./build-and-deployment#ai-智能体) 也需要它。没有它时
@@ -100,6 +123,9 @@ RepoConfig，外加几个可选的本地源用于手册和落地页。
 | `excludeFromSearch` |      | 不参与跨仓库搜索，例如主页仓库。                                                 |
 | `socialLinks`       |      | 读者位于该仓库内时 NavBar 显示的图标链接，替代站点级的。                         |
 | `searchAliases`     |      | 该仓库的搜索同义词，叠加在站点级之上。                                           |
+| `mountAtRoot`       |      | 将该仓库直接挂载在 `/{prefix}/{page}`，省略 `/{slug}` 路径段。                   |
+| `sidebar`           |      | 内联侧边栏分组，优先级高于 `vellum.json` 和 VitePress 配置。                     |
+| `nav`               |      | 内联仓库级顶部导航覆盖。                                                         |
 
 ¹ 条件性必填：JSON Schema 在 `source` 为 `"github"`（或省略）时强制要求
 `owner` / `repo` / `branch`。
@@ -142,10 +168,10 @@ RepoConfig，外加几个可选的本地源用于手册和落地页。
 
 构建时从环境中读取这些变量：
 
-| 变量                  |       默认值       | 用途                                                               |
-| --------------------- | :----------------: | ------------------------------------------------------------------ |
-| `VELLUM_GITHUB_TOKEN` |         空         | 克隆私有仓库用的令牌。公开仓库不需要。                             |
-| `VELLUM_KROKI_URL`    | `https://kroki.io` | 覆盖渲染 mermaid 使用的 Kroki 端点。自部署用户可以指向自己的实例。 |
+| 变量                  | 默认值 | 用途                                                                                       |
+| --------------------- | :----: | ------------------------------------------------------------------------------------------ |
+| `VELLUM_GITHUB_TOKEN` |   空   | 克隆私有仓库用的令牌。公开仓库不需要。                                                     |
+| `VELLUM_KROKI_URL`    |   空   | 构建时渲染 Mermaid SVG 使用的 Kroki 端点（除非 `diagrams.kroki` 显式设为 `false` 否则启用）。 |
 
 在 GitHub Actions 中，把 `VELLUM_GITHUB_TOKEN` 设为仓库 secret，工作流会把它
 传给构建。部署后的站点不需要任何变量或绑定：它只有静态资源。

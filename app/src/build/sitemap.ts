@@ -7,7 +7,7 @@
 // when `site.url` is set.
 
 import { canonicalLocaleCode, type ContentSignal, type VellumConfig } from "../shared/types";
-import { landingPath } from "../shared/paths";
+import { landingPath, prependSiteBase } from "../shared/paths";
 import { localeBase, pageRoute } from "./routes";
 
 interface SitemapUrl {
@@ -22,16 +22,18 @@ interface SitemapUrl {
 // search page's query URLs, which have infinite crawl space. The site's
 // Content-Signal, when it sets one, applies to every crawler.
 export function buildRobots(site: VellumConfig, origin: string | null): string {
+  const siteBase = site.site.base;
+  const p = (path: string) => prependSiteBase(path, siteBase);
   const signal = contentSignal(site.site.contentSignal);
   const lines = [
     "User-agent: *",
     ...(signal ? [`Content-Signal: ${signal}`] : []),
-    "Allow: /",
-    "Disallow: /_vellum/",
-    "Disallow: /search?",
-    "Disallow: /*/search?",
+    `Allow: ${p("/")}`,
+    `Disallow: ${p("/_vellum/")}`,
+    `Disallow: ${p("/search?")}`,
+    `Disallow: ${p("/*/search?")}`,
   ];
-  if (origin) lines.push("", `Sitemap: ${origin}/sitemap.xml`);
+  if (origin) lines.push("", `Sitemap: ${origin}${p("/sitemap.xml")}`);
   return `${lines.join("\n")}\n`;
 }
 
@@ -82,7 +84,7 @@ export function buildSitemap(
     const url =
       home && homeLanding
         ? pageRoute(site, home, locale, homeLanding).canonicalUrl
-        : localeBase(locale) || "/";
+        : prependSiteBase(localeBase(locale) || "/", site.site.base);
     homepageLocales.set(locale.code, `${origin}${url}`);
   }
   byPageKey.set(homepageKey, homepageLocales);

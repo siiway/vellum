@@ -6,6 +6,9 @@ import { enginePlugin } from "./scripts/vite-engine";
 import { bindingExportsPlugin } from "./scripts/vite-exports";
 
 export default defineConfig({
+  // Relative asset resolution lets a single pre-built client bundle run under
+  // any `site.base` subpath (e.g. "/" or "/my-repo/") without rebuilding Vite.
+  base: "./",
   plugins: [react(), bundledPackagesPlugin(), enginePlugin(), bindingExportsPlugin()],
   resolve: {
     alias: {
