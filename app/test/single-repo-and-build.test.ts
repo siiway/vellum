@@ -647,6 +647,7 @@ describe("full static site build (single-repo, images, public/, base, git dates)
         "",
         "Body text.",
       ].join("\n"),
+      "public.md": "# Public API\n",
       "public/llms.md": "# Raw static markdown file\n",
     });
     const clientDir = join(dir, "dist", "client");
@@ -668,9 +669,11 @@ describe("full static site build (single-repo, images, public/, base, git dates)
       const incHtml = readFileSync(join(outDir, "with-include", "index.html"), "utf8");
       assert.ok(incHtml.includes("Different Included Heading"));
 
-      // `public/llms.md` is copied as a static file, NOT compiled into `/public/llms`.
+      // `public/llms.md` is copied as a static file, NOT compiled into `/public/llms`,
+      // while a top-level `public.md` page is still rendered normally at `/public`.
       assert.ok(existsSync(join(outDir, "llms.md")));
       assert.ok(!existsSync(join(outDir, "public", "llms", "index.html")));
+      assert.ok(existsSync(join(outDir, "public", "index.html")));
 
       // Build output dirs (`dist/site`, `dist/client`) are never walked as doc pages.
       assert.ok(!existsSync(join(outDir, "dist")));

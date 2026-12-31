@@ -106,7 +106,7 @@ export function fallbackLocale(
 // or with a name starting with `_` (includes, drafts) or `.` (`.vitepress`),
 // isn't.
 export function isPagePath(rel: string): boolean {
-  if (rel === "public" || rel.startsWith("public/")) return false;
+  if (rel.startsWith("public/")) return false;
   return !rel.split("/").some((seg) => seg.startsWith("_") || seg.startsWith("."));
 }
 
