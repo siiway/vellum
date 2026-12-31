@@ -27,6 +27,7 @@ import {
 import { Search24Regular } from "@fluentui/react-icons";
 import { makeStyles } from "../css";
 import { useVellum } from "../context";
+import { prependSiteBase } from "../../shared/paths";
 import { displayLocaleCode, type LocaleConfig } from "../../shared/types";
 import { localeContinent } from "../../shared/continents";
 import { sanitizeReturnPage } from "../../shared/url";
@@ -242,10 +243,12 @@ export function LanguagesPage() {
 
   function urlFor(locale: LocaleConfig): string {
     const prefix = locale.prefix ? `/${locale.prefix}` : "";
+    const siteBase = data.config.site.base;
     // The page's query (the search page's ?q=) is kept as it is.
     const { path, query } = splitTarget(target);
-    if (!path || path === "/") return (prefix || "/") + query;
-    return (`${prefix}${path}`.replace(/\/+/g, "/").replace(/\/$/, "") || prefix || "/") + query;
+    if (!path || path === "/") return prependSiteBase(prefix || "/", siteBase) + query;
+    const rel = `${prefix}${path}`.replace(/\/+/g, "/").replace(/\/$/, "") || prefix || "/";
+    return prependSiteBase(rel, siteBase) + query;
   }
 
   function onChoose(e: React.MouseEvent<HTMLAnchorElement>, locale: LocaleConfig) {

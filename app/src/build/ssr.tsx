@@ -17,10 +17,17 @@ import { preloadComponents } from "../web/reactComponents";
 import {
   canonicalLocaleCode,
   type BootstrapPayload,
+  type HeadTag,
   type LocaleConfig,
   type SocialLink,
 } from "../shared/types";
-import { PAYLOAD_LINK_ID } from "../shared/paths";
+import {
+  PAYLOAD_LINK_ID,
+  normalizeBase,
+  prependSiteBase,
+  stripSiteBase,
+  withSiteBase,
+} from "../shared/paths";
 import type { ClientAssets } from "./assets";
 import { orderStyleRules } from "./style-order";
 
@@ -34,6 +41,11 @@ export interface RenderOptions {
   // The site's origin (`site.url`) for absolute URLs in the head. Null leaves
   // them root-relative and drops the tags that must be absolute.
   origin: string | null;
+  // Resolved URLs of any `site.customCss` stylesheets copied into `outDir`.
+  customCss?: string[];
+  // Optional extra HTML injected into `<head>` (used by `vellum dev` for
+  // live reload; never set in static builds).
+  extraHead?: string;
 }
 
 // The payload the client hydrates a page from: where the build writes it
@@ -46,7 +58,7 @@ export interface Hydration {
 export function renderPage(
   payload: BootstrapPayload,
   hydration: Hydration,
-  { assets, origin }: RenderOptions,
+  { assets, origin, customCss, extraHead }: RenderOptions,
 ): string {
   const renderer = createDOMRenderer();
   const html = renderToString(
@@ -83,20 +95,23 @@ export function renderPage(
     })
     .join("");
 
-  const cssLinks = assets.css.map((href) => `<link rel="stylesheet" href="${href}">`).join("");
+  const cssLinks = [...assets.css, ...(customCss ?? [])]
+    .map((href) => `<link rel="stylesheet" href="${escapeAttr(href)}">`)
+    .join("");
   // Module scripts never block parsing and run after it, so the entry goes in
   // <head> where the browser finds it first. The preloads fetch the chunks it
   // imports in parallel with it rather than after it has been parsed. The
   // payload is preloaded the same way; `crossorigin` makes the preload the
   // same request as the client's fetch(), so it reuses the response.
+  const { site } = payload.config;
+  const siteBaseAttr = normalizeBase(site.base);
   const jsTags = [
-    `<link rel="preload" id="${PAYLOAD_LINK_ID}" href="${escapeAttr(hydration.url)}" as="fetch" crossorigin data-build="${escapeAttr(hydration.build)}" data-client="${escapeAttr(assets.id)}">`,
-    ...assets.preload.map((href) => `<link rel="modulepreload" href="${href}">`),
-    ...assets.js.map((src) => `<script type="module" src="${src}"></script>`),
+    `<link rel="preload" id="${PAYLOAD_LINK_ID}" href="${escapeAttr(hydration.url)}" as="fetch" crossorigin data-build="${escapeAttr(hydration.build)}" data-client="${escapeAttr(assets.id)}"${siteBaseAttr ? ` data-base="${escapeAttr(siteBaseAttr)}"` : ""}>`,
+    ...assets.preload.map((href) => `<link rel="modulepreload" href="${escapeAttr(href)}">`),
+    ...assets.js.map((src) => `<script type="module" src="${escapeAttr(src)}"></script>`),
   ].join("");
   const react = reactHead(payload, assets);
 
-  const { site } = payload.config;
   const themeColor = site.themeColor ?? "#0078d4";
 
   const seoHead = buildSeoHead(payload, origin);
@@ -226,7 +241,9 @@ html[data-theme="dark"] .shiki span[style*="--shiki-dark-text-decoration"]{text-
   // has switched themes the two agree.
   const otherTheme = pageTheme === "dark" ? "light" : "dark";
   const themeTokenCss = cachedThemeTokenCss(otherTheme, site.themeColor);
-  const faviconTag = site.favicon ? buildFaviconTag(site.favicon) : "";
+  const faviconHref = site.favicon ? prependSiteBase(site.favicon, site.base) : undefined;
+  const faviconTag = faviconHref ? buildFaviconTag(faviconHref) : "";
+  const customHead = site.head?.length ? renderHeadTags(site.head) : "";
 
   return `<!doctype html>
 <html lang="${escapeAttr(canonicalLocaleCode(payload.route.localeCode))}" data-theme="${payload.initialTheme}">
@@ -241,12 +258,41 @@ ${seoHead}
   ${styleHtml}
   <style id="vellum-theme-tokens">${themeTokenCss}</style>
   ${cssLinks}${react.css}
-  ${jsTags}${react.js}
+  ${jsTags}${react.js}${customHead}${extraHead ? `\n  ${extraHead}` : ""}
 </head>
 <body>
   <div id="vellum-root">${html}</div>
 </body>
 </html>`;
+}
+
+const VOID_HEAD_TAGS = new Set(["base", "link", "meta"]);
+const SAFE_TAG_NAME = /^[a-z][a-z0-9-]*$/i;
+const SAFE_ATTR_NAME = /^[a-zA-Z_:][\w:.-]*$/;
+
+function renderHeadTags(tags: HeadTag[]): string {
+  const out: string[] = [];
+  for (const entry of tags) {
+    const [tag, attrs = {}, content] = entry;
+    if (typeof tag !== "string" || !SAFE_TAG_NAME.test(tag)) continue;
+    const lower = tag.toLowerCase();
+    const attrStr = Object.entries(attrs)
+      .filter(([k]) => SAFE_ATTR_NAME.test(k))
+      .map(([k, v]) => ` ${k}="${escapeAttr(String(v))}"`)
+      .join("");
+    if (VOID_HEAD_TAGS.has(lower)) {
+      out.push(`\n  <${lower}${attrStr}>`);
+    } else {
+      const body =
+        content == null
+          ? ""
+          : lower === "script" || lower === "style"
+            ? String(content).replace(new RegExp(`</${lower}`, "gi"), `<\\/${lower}`)
+            : escapeHtml(String(content));
+      out.push(`\n  <${lower}${attrStr}>${body}</${lower}>`);
+    }
+  }
+  return out.join("");
 }
 
 const themeTokenCache = new Map<string, string>();
@@ -320,22 +366,21 @@ function buildSeoHead(payload: BootstrapPayload, siteOrigin: string | null): str
   const sourceLocale = site.locales.find((l) => l.code === page.meta.fallbackLocale);
   const canonicalPath =
     currentLocale && sourceLocale
-      ? swapLocalePrefix(route.canonicalUrl, currentLocale, sourceLocale)
+      ? swapLocalePrefix(route.canonicalUrl, currentLocale, sourceLocale, site.base)
       : route.canonicalUrl;
   const canonicalAbsolute = error ? null : `${origin}${canonicalPath}`;
   // The language of the page's content: that page's, too.
   const contentLocale = sourceLocale ?? currentLocale;
 
-  // OG image: page frontmatter wins, then repo logo, then site logo. The
-  // value can be absolute (https://…), origin-relative (/…), or repo-
-  // relative; we absolutize the latter two so the embed shows the right
-  // image on third-party platforms.
-  const rawImage =
-    pickString(frontmatter, ["image", "cover", "ogImage", "og_image"]) ??
-    route.repo?.logo ??
-    site.logo ??
-    null;
-  const ogImage = rawImage ? absolutize(rawImage, origin, route.canonicalUrl) : null;
+  // OG image: page frontmatter wins (already rewritten with `site.base` by
+  // `page.ts`), then repo logo / site logo (unprefixed config paths).
+  const fmImage = pickString(frontmatter, ["image", "cover", "ogImage", "og_image"]);
+  const configImage = route.repo?.logo ?? site.logo ?? null;
+  const ogImage = fmImage
+    ? absolutize(fmImage, origin, route.canonicalUrl, site.base, true)
+    : configImage
+      ? absolutize(configImage, origin, route.canonicalUrl, site.base, false)
+      : null;
   const ogImageAlt =
     pickString(frontmatter, ["imageAlt", "ogImageAlt"]) ??
     (page.meta.title ? `${page.meta.title} — ${site.title}` : site.title);
@@ -379,7 +424,7 @@ function buildSeoHead(payload: BootstrapPayload, siteOrigin: string | null): str
     !error && currentLocale
       ? site.locales.map((loc) => ({
           loc,
-          href: `${origin}${swapLocalePrefix(route.canonicalUrl, currentLocale, loc)}`,
+          href: `${origin}${swapLocalePrefix(route.canonicalUrl, currentLocale, loc, site.base)}`,
         }))
       : [];
   const defaultLocaleConfig =
@@ -418,7 +463,7 @@ function buildSeoHead(payload: BootstrapPayload, siteOrigin: string | null): str
     );
   }
   if (currentLocale && defaultLocaleConfig && !error) {
-    const defaultHref = `${origin}${swapLocalePrefix(route.canonicalUrl, currentLocale, defaultLocaleConfig)}`;
+    const defaultHref = `${origin}${swapLocalePrefix(route.canonicalUrl, currentLocale, defaultLocaleConfig, site.base)}`;
     lines.push(`  <link rel="alternate" hreflang="x-default" href="${escapeAttr(defaultHref)}">`);
   }
   // The same page as Markdown, for agents. The client updates it as it
@@ -504,14 +549,14 @@ function buildSeoHead(payload: BootstrapPayload, siteOrigin: string | null): str
     "@context": "https://schema.org",
     "@type": "WebSite",
     name: site.title,
-    url: origin || "/",
+    url: `${origin}${prependSiteBase("/", site.base)}`,
     ...(site.tagline ? { description: site.tagline } : {}),
-    ...(site.logo ? { image: absolutize(site.logo, origin) } : {}),
+    ...(site.logo ? { image: absolutize(site.logo, origin, undefined, site.base, false) } : {}),
     potentialAction: {
       "@type": "SearchAction",
       target: {
         "@type": "EntryPoint",
-        urlTemplate: `${origin}${currentLocale?.prefix ? `/${currentLocale.prefix}` : ""}/search?q={search_term_string}`,
+        urlTemplate: `${origin}${prependSiteBase(`${currentLocale?.prefix ? `/${currentLocale.prefix}` : ""}/search?q={search_term_string}`, site.base)}`,
       },
       "query-input": "required name=search_term_string",
     },
@@ -549,7 +594,12 @@ function buildSeoHead(payload: BootstrapPayload, siteOrigin: string | null): str
         "@type": "Organization",
         name: site.title,
         ...(site.logo
-          ? { logo: { "@type": "ImageObject", url: absolutize(site.logo, origin) } }
+          ? {
+              logo: {
+                "@type": "ImageObject",
+                url: absolutize(site.logo, origin, undefined, site.base, false),
+              },
+            }
           : {}),
       },
     };
@@ -616,16 +666,21 @@ function toBcp47Underscore(code: string): string {
 
 // Swaps the locale prefix of a canonical URL path. "/zh/prism/foo" with
 // from=zh, to=en (prefix="") becomes "/prism/foo"; the reverse direction
-// re-prepends "/zh". Used to build hreflang alternates.
-function swapLocalePrefix(canonicalUrl: string, from: LocaleConfig, to: LocaleConfig): string {
-  let stripped = canonicalUrl;
+// re-prepends "/zh". Preserves `site.base` when configured.
+function swapLocalePrefix(
+  canonicalUrl: string,
+  from: LocaleConfig,
+  to: LocaleConfig,
+  siteBase?: string,
+): string {
+  let stripped = stripSiteBase(canonicalUrl, siteBase);
   if (from.prefix) {
     const re = new RegExp(`^/${escapeRegExp(from.prefix)}(?=/|$)`);
-    stripped = canonicalUrl.replace(re, "");
+    stripped = stripped.replace(re, "");
     if (stripped === "") stripped = "/";
   }
-  if (!to.prefix) return stripped || "/";
-  return `/${to.prefix}${stripped === "/" ? "" : stripped}`;
+  const swapped = !to.prefix ? stripped || "/" : `/${to.prefix}${stripped === "/" ? "" : stripped}`;
+  return prependSiteBase(swapped, siteBase);
 }
 
 function escapeRegExp(s: string): string {
@@ -634,14 +689,22 @@ function escapeRegExp(s: string): string {
 
 // Absolutize a URL string against the request origin. Already-absolute URLs
 // (https://…, //…, data:…, mailto:…) pass through unchanged. Origin-rooted
-// paths (/foo) get the origin prepended. Anything else is treated as
-// relative to the current page URL.
-function absolutize(url: string, origin: string, currentPath?: string): string {
+// paths (/foo) get `siteBase` (unless `alreadyPrefixed`) and the origin
+// prepended. Anything else is treated as relative to the current page URL.
+function absolutize(
+  url: string,
+  origin: string,
+  currentPath?: string,
+  siteBase?: string,
+  alreadyPrefixed = false,
+): string {
   if (/^[a-z]+:\/\//i.test(url) || url.startsWith("//") || url.startsWith("data:")) {
     return url;
   }
-  if (url.startsWith("/")) return `${origin}${url}`;
-  const base = currentPath ?? "/";
+  if (url.startsWith("/")) {
+    return `${origin}${alreadyPrefixed ? withSiteBase(url, siteBase) : prependSiteBase(url, siteBase)}`;
+  }
+  const base = currentPath ?? prependSiteBase("/", siteBase);
   // For a page at /repo/foo, a relative "img.png" resolves to /repo/img.png.
   const baseDir = base.endsWith("/") ? base : base.replace(/\/[^/]*$/, "/");
   return `${origin}${baseDir}${url}`;
@@ -674,12 +737,14 @@ function buildBreadcrumbs(payload: BootstrapPayload, origin: string): Crumb[] {
   const locale = site.locales.find((l) => l.code === route.localeCode);
   const prefix = locale?.prefix ? `/${locale.prefix}` : "";
 
-  const out: Crumb[] = [{ name: site.title, url: `${origin}${prefix || "/"}` }];
+  const out: Crumb[] = [
+    { name: site.title, url: `${origin}${prependSiteBase(prefix || "/", site.base)}` },
+  ];
 
-  if (route.repo && route.repoSlug !== site.homepageRepo) {
+  if (route.repo && !route.repo.mountAtRoot && route.repoSlug !== site.homepageRepo) {
     out.push({
       name: route.repo.displayName,
-      url: `${origin}${prefix}/${route.repoSlug}`,
+      url: `${origin}${prependSiteBase(`${prefix}/${route.repoSlug}`, site.base)}`,
     });
   }
 

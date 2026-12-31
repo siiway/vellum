@@ -67,11 +67,12 @@ async function start(): Promise<void> {
   // page's full payload instead, which needs nothing from the page, and
   // shows a component that doesn't load as failed. For a 404 page, fall back
   // to its 404 payload rather than requesting a non-existent page JSON.
-  const isNotFound = isNotFoundPayloadPath(new URL(link.href, location.href).pathname);
+  const siteBase = payload?.config.site.base ?? link.dataset.base ?? "";
+  const isNotFound = isNotFoundPayloadPath(new URL(link.href, location.href).pathname, siteBase);
   const full =
     isNotFound && payload
       ? payload
-      : await fetchPayload(isNotFound ? link.href : payloadPath(location.pathname));
+      : await fetchPayload(isNotFound ? link.href : payloadPath(location.pathname, siteBase));
   createRoot(container).render(app(full));
   void registerTools(full.config);
 }

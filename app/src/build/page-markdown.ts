@@ -59,6 +59,7 @@ export function pageMarkdown(
   source: string,
   { body, blocks }: Pick<RenderOutput, "body" | "blocks">,
   ctx: LinkContext,
+  rewriteImage?: (src: string) => string,
 ): string {
   // gray-matter's body is the end of the source, after the frontmatter.
   if (!source.endsWith(body)) return source;
@@ -90,7 +91,7 @@ export function pageMarkdown(
   let run: string[] = [];
   let first = 0;
   const flush = () => {
-    if (run.length) out.push(rewrite(run.join("\n"), first, prose, ctx));
+    if (run.length) out.push(rewrite(run.join("\n"), first, prose, ctx, rewriteImage));
     run = [];
   };
   body.split("\n").forEach((line, i) => {
@@ -108,13 +109,21 @@ export function pageMarkdown(
 }
 
 // `text` is lines of the body from line `first`.
-function rewrite(text: string, first: number, prose: Set<number>, ctx: LinkContext): string {
+function rewrite(
+  text: string,
+  first: number,
+  prose: Set<number>,
+  ctx: LinkContext,
+  rewriteImage?: (src: string) => string,
+): string {
   return text.replace(LINK, (match: string, ...args: unknown[]) => {
     const offset = args.at(-3) as number;
     const g = args.at(-1) as Record<string, string | undefined>;
     if (g.inline !== undefined) {
-      // The page keeps an image's path as written.
-      return isImage(text, offset) ? match : g.inline + destination(g.dest!, ctx);
+      if (isImage(text, offset)) {
+        return rewriteImage ? g.inline + imageDestination(g.dest!, rewriteImage) : match;
+      }
+      return g.inline + destination(g.dest!, ctx);
     }
     if (g.ref !== undefined) {
       const line = first + (text.slice(0, offset).match(/\n/g)?.length ?? 0);
@@ -123,6 +132,14 @@ function rewrite(text: string, first: number, prose: Set<number>, ctx: LinkConte
     if (g.a !== undefined) return g.a + attribute(g.href!, ctx);
     return match;
   });
+}
+
+function imageDestination(dest: string, rewriteImage: (src: string) => string): string {
+  const angled = dest.startsWith("<");
+  const raw = unescapeAll(angled ? dest.slice(1, -1) : dest);
+  const out = rewriteImage(raw).replace(/[<>]/g, encodeURIComponent);
+  if (out === raw) return dest;
+  return angled || /[\s()]/.test(out) ? `<${out}>` : out;
 }
 
 // An `<a>` href as written, quoted or not, and as the rewritten URL. Its
@@ -173,5 +190,5 @@ function linkHref(href: string, ctx: LinkContext): string | null {
   // A file: an extension other than `.md`, which normalizeInternal drops.
   // It holds a letter, so `v0.4` is a page.
   if (/\.[a-z\d]*[a-z][a-z\d]*$/i.test(path)) return url;
-  return markdownUrl(path) + suffix;
+  return markdownUrl(path, ctx.siteBase) + suffix;
 }

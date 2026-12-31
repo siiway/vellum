@@ -129,6 +129,15 @@ export interface RepoConfig {
   // vocabulary that only makes sense for this product — e.g. mapping a
   // product code-name to its public-facing terminology.
   searchAliases?: Record<string, string[]>;
+  // When true, this repo's pages are served at `/{localePrefix}/{pagePath}`
+  // without a `/{slug}` URL segment. Enabled automatically in single-repo
+  // mode so docs sit cleanly at `/` and `/getting-started`.
+  mountAtRoot?: boolean;
+  // Inline sidebar groups for this repo. Takes precedence over `vellum.json`,
+  // VitePress config, and directory-listing fallback.
+  sidebar?: SidebarGroup[];
+  // Inline top navigation override for this repo.
+  nav?: NavItem[];
 }
 
 export interface NavItem {
@@ -188,11 +197,27 @@ export interface SocialLink {
   ariaLabel?: string;
 }
 
+export type HostTarget = "cloudflare" | "static" | "netlify" | "vercel";
+
+// VitePress-style `<head>` entry: `[tag, attrs]` or `[tag, attrs, innerText]`.
+export type HeadTag = [string, Record<string, string>] | [string, Record<string, string>, string];
+
+export interface DiagramsConfig {
+  // Build-time Mermaid SVG rendering via Kroki. Off by default (`false`) so
+  // private docs are never sent to a third-party service; the client renders
+  // Mermaid locally instead. Set `true` to use https://kroki.io (or
+  // VELLUM_KROKI_URL), or pass a custom Kroki origin URL.
+  kroki?: boolean | string;
+}
+
 export interface SiteConfig {
   title: string;
   // Public origin of the site (e.g. "https://docs.example.com"), for absolute
   // URLs in the page head, the sitemap and the files for AI agents.
   url?: string;
+  // Base URL path when the site is deployed under a subpath (e.g. "/my-repo/"
+  // for GitHub Pages project sites). Defaults to "/".
+  base?: string;
   tagline?: string;
   logo?: string;
   favicon?: string;
@@ -218,6 +243,14 @@ export interface SiteConfig {
   // Content-Signal (https://contentsignals.org). Signals left out state no
   // preference.
   contentSignal?: ContentSignal;
+  // Whether to populate each page's "Last updated" timestamp from git history.
+  // Defaults to true.
+  lastUpdated?: boolean;
+  // Extra `<head>` elements appended to every rendered HTML page.
+  head?: HeadTag[];
+  // Project-relative CSS file paths bundled into `/assets/` and linked in
+  // every page's `<head>`.
+  customCss?: string[];
 }
 
 export interface ContentSignal {
@@ -233,6 +266,43 @@ export interface VellumConfig {
   site: SiteConfig;
   repos: RepoConfig[];
   nav?: NavItem[];
+  // Hosting platform preset controlling platform files (`_redirects`,
+  // `_headers`). Defaults to "static" in single-repo mode and "cloudflare"
+  // when `repos` is configured explicitly.
+  host?: HostTarget;
+  // Build-time diagram rendering options.
+  diagrams?: DiagramsConfig;
+}
+
+// Author-facing config accepted by `vellum.config.{ts,mts,mjs,js,json}` and
+// `defineConfig()`. All multi-repo fields are optional: omitting `repos`
+// enables single-repo mode with clean root URLs (`/getting-started`).
+export type VellumUserSiteConfig = Partial<SiteConfig>;
+
+export interface VellumUserConfig {
+  site?: VellumUserSiteConfig;
+  repos?: RepoConfig[];
+  // Single-repo shorthand: directory containing markdown files, relative to
+  // the project root. Defaults to `"docs"` if present, else `""` (project root).
+  // Ignored when `repos` is provided.
+  docsRoot?: string;
+  // Single-repo shorthand: template for the "Edit this page" footer link
+  // (`:path` is replaced with the docs-root-relative path).
+  editLinkPattern?: string;
+  // Single-repo shorthand: source directory per locale code.
+  localeDirs?: Record<string, string>;
+  // Single-repo shorthand: path the root URL redirects to.
+  landingPage?: string;
+  // Single-repo shorthand: inline sidebar groups.
+  sidebar?: SidebarGroup[];
+  nav?: NavItem[];
+  host?: HostTarget;
+  diagrams?: DiagramsConfig;
+}
+
+// Type-checked helper for `vellum.config.ts`.
+export function defineConfig(config: VellumUserConfig): VellumUserConfig {
+  return config;
 }
 
 // Per-repo TOC node, either explicit (from vellum.json / VitePress config) or derived from directory listing.
@@ -262,6 +332,9 @@ export interface OutlineNode {
 
 export interface PageMeta {
   title: string;
+  // Anchor id preserved from a deduplicated leading `<h1>` so `#slug` and
+  // search-result section jumps still land on the hero title.
+  titleId?: string;
   description?: string;
   frontmatter: Record<string, unknown>;
   outline: OutlineNode[];

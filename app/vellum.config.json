@@ -92,5 +92,7 @@
     { "text": "NextBridge", "link": "/nextbridge/" },
     { "text": "Vellum", "link": "/vl-handbook/" },
     { "text": "GitHub", "link": "https://github.com/siiway" }
-  ]
+  ],
+  "host": "cloudflare",
+  "diagrams": { "kroki": true }
 }

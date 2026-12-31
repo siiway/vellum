@@ -23,6 +23,8 @@ export interface LinkContext {
   // in URL space — e.g. "/vl-handbook" maps to vl-handbook/index.md).
   // Relative links from an index resolve INSIDE that directory.
   pageIsIndex: boolean;
+  // Optional site base path (e.g. "/my-repo/") prepended to emitted internal URLs.
+  siteBase?: string;
   // Resolve a cross-repo xref `@otherRepo/page` to a site URL, or null if unknown.
   resolveXref: (slug: string, rest: string) => string | null;
 }

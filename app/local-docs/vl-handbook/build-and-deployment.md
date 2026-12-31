@@ -42,12 +42,23 @@ dist/site/
   _vellum/vue/{repo}/{Name}.vue    Vue components the pages mount
   _vellum/react/{repo}/            React components the pages render, their
                                    shared chunks and their stylesheets
-  _redirects, _headers             applied by Cloudflare
+  _vellum/media/{repo}/            relative images (and non-root `public/`
+                                   images) copied from docs repos; SVGs are
+                                   sanitized
+  _redirects, _headers             applied by Cloudflare / Netlify (written
+                                   when `host` is `"cloudflare"` or `"netlify"`)
   robots.txt, sitemap.xml
   .well-known/                     files for AI agents, see below
-  assets/                          the client bundle, with the engine of
-                                   the React components
+  assets/                          the client bundle, custom CSS, and the
+                                   engine of the React components
 ```
+
+In single-repo (`mountAtRoot`) mode, files under `{docsRoot}/public/` are
+copied directly to the root of `dist/site/` (skipping Vellum's own `_vellum`,
+`assets`, `_redirects`, and `_headers` paths). Relative images referenced from
+Markdown or frontmatter (`./diagram.png`, `../img/shot.svg`) are copied into
+`_vellum/media/{repo}/` automatically, with `.svg` files sanitized against
+active scripts.
 
 Each page's HTML is complete: pre-rendered markup, styles and SEO head, readable
 without JavaScript. Its content is in the HTML only. The client hydrates the page
@@ -70,13 +81,14 @@ deploy` uploads only files whose content changed.
 
 ### External services
 
-| Service | Used for                             | Configurable                           |
-| ------- | ------------------------------------ | -------------------------------------- |
-| GitHub  | Cloning docs repos                   | `VELLUM_GITHUB_TOKEN` (private repos)  |
-| Kroki   | Mermaid diagrams (both light + dark) | `VELLUM_KROKI_URL` env var (self-host) |
+| Service | Used for                                      | Configurable                                          |
+| ------- | --------------------------------------------- | ----------------------------------------------------- |
+| GitHub  | Cloning docs repos                            | `VELLUM_GITHUB_TOKEN` (private repos)                 |
+| Kroki   | Opt-in Mermaid diagrams (both light + dark)   | `diagrams.kroki` config or `VELLUM_KROKI_URL` env var |
 
-Both are only used by the build. If Kroki is unreachable, a diagram ships
-without its SVG, and the reader's browser renders it with mermaid instead.
+Both are only used by the build. Kroki is off by default (cached under
+`.cache/kroki/` when enabled); when disabled or unreachable, diagrams render
+client-side with Mermaid in the reader's browser.
 
 ## Caching
 

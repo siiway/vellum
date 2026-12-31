@@ -24,11 +24,26 @@ export interface LoadingComponent {
 // By the module's URL: a component loads once, and stays the same type.
 const components = new Map<string, LoadingComponent>();
 
+// Build-scoped server resolver registered by `src/build/react.ts` so concurrent
+// builds read their own `BuildContext.serverComponents` instead of mutating a
+// process-global map.
+let serverResolver: ((url: string) => LoadingComponent | undefined) | null = null;
+
+export function setServerComponentResolver(
+  resolver: ((url: string) => LoadingComponent | undefined) | null,
+): void {
+  serverResolver = resolver;
+}
+
 export function loadComponent(files: ReactComponentFiles): LoadingComponent {
   const url = files.js[0]!;
+  if (typeof document === "undefined") {
+    const scoped = serverResolver?.(url) ?? components.get(url);
+    if (!scoped) throw new Error(`The build didn't import ${url}`);
+    return scoped;
+  }
   let component = components.get(url);
   if (!component) {
-    if (typeof document === "undefined") throw new Error(`The build didn't import ${url}`);
     const entry = { loaded: null } as LoadingComponent;
     entry.loading = (async () => {
       for (const file of files.js) preloadModule(file);

@@ -30,11 +30,15 @@ import {
 } from "./ast";
 import type { OutlineNode } from "../../shared/types";
 import type { MarkdownAst } from "../../shared/markdown";
+import { prependSiteBase, stripSiteBase } from "../../shared/paths";
 import { isSafeHref } from "../../shared/url";
 
 export interface RenderInput {
   source: string;
   linkContext: LinkContext;
+  // Optional hook for rewriting image `src` values (e.g. relative markdown
+  // images or `public/` assets copied into the build output).
+  rewriteImage?: (src: string) => string;
   // Optional hook for rendering diagram code blocks to themed SVGs (e.g.
   // mermaid via Kroki). When provided, the AST builder calls it in parallel
   // with the code fence batch. Either palette may come back null — the client
@@ -248,22 +252,28 @@ export function normalizeInternal(href: string, c: LinkContext): string {
   }
   const [file, suffix] = splitHref(href);
   // `index.md` (bare, or after a slash) is its directory's page.
+  // Author-written links are always docs-root-relative (unprefixed by
+  // `site.base`), so never strip `site.base` here — otherwise a route whose
+  // first segment matches `site.base` (e.g. `/api/auth` with `base: "/api/"`)
+  // would lose its leading segment.
   const path = file.replace(/\.md$/i, "").replace(/(^|\/)index$/i, "$1");
 
   const repoBase = c.repoUrlBase.replace(/\/$/, "");
   const localePrefix = c.localePrefix ?? "";
-  // The URL the page is served at: no trailing slash, and a locale root's
-  // README is its index page.
+  // The URL the page is served at: no trailing slash (except root "/"), and a
+  // locale root's README is its index page.
   const served = (p: string) => {
-    let out = p.replace(/\/+/g, "/");
-    if (out === `${repoBase}/README`) out = repoBase;
+    let out = p.replace(/\/+/g, "/") || "/";
+    if (out === `${repoBase}/README`) out = repoBase || "/";
     if (out.length > 1) out = out.replace(/\/$/, "");
-    return `${out}${suffix}`;
+    return `${prependSiteBase(out, c.siteBase)}${suffix}`;
   };
 
   if (path.startsWith("/")) {
-    // Already includes the full repo+locale base? Leave alone.
-    if (path === repoBase || path.startsWith(`${repoBase}/`)) {
+    // Already includes the full repo+locale base? Leave alone (only when
+    // repoBase is non-empty, otherwise single-repo root "" would match every
+    // absolute path and skip locale-directory rewriting below).
+    if (repoBase && (path === repoBase || path.startsWith(`${repoBase}/`))) {
       return served(path);
     }
     // Into a locale's source directory, the VitePress form (`/zh/guide`):
@@ -273,7 +283,10 @@ export function normalizeInternal(href: string, c: LinkContext): string {
     const inDir = (dir: string) => !!dir && (path === `/${dir}` || path.startsWith(`/${dir}/`));
     const dirs = [
       { srcDir: c.localeSrcDir ?? "", repoUrlBase: repoBase },
-      ...(c.otherLocales ?? []),
+      ...(c.otherLocales ?? []).map((l) => ({
+        srcDir: l.srcDir,
+        repoUrlBase: l.repoUrlBase.replace(/\/$/, ""),
+      })),
     ];
     let into: (typeof dirs)[number] | undefined;
     for (const dir of dirs) {
@@ -282,22 +295,16 @@ export function normalizeInternal(href: string, c: LinkContext): string {
     if (into) {
       const rest = path.slice(into.srcDir.length + 1);
       // A locale root's README is its index page.
-      return served(`${into.repoUrlBase}${rest === "/README" ? "" : rest}`);
+      return served(`${into.repoUrlBase}${rest === "/README" ? "" : rest}` || "/");
     }
     // Locale-prefixed absolute path on a page whose repoBase already encodes
     // the same locale (e.g. /zh-CN/getting-started on a zh-CN page). Strip
     // the leading /<locale> so we don't end up with /zh-CN/zh-CN/repo/...
-    // With the locale-first URL shape, repoBase STARTS with `/{localePrefix}/`,
-    // so author-written `/zh-CN/foo` should resolve under the same repo by
-    // dropping the leading `/zh-CN` and prepending repoBase.
-    // Check both the URL prefix (e.g. "zh-CN") and the locale code (e.g.
-    // "zh"), which names the source directory unless `localeDirs` says
-    // otherwise.
     const localeCandidates = [localePrefix, c.localeCode ?? ""];
     for (const lp of localeCandidates) {
       if (
         lp &&
-        repoBase.startsWith(`/${localePrefix}/`) &&
+        (repoBase === `/${localePrefix}` || repoBase.startsWith(`/${localePrefix}/`)) &&
         (path === `/${lp}` || path.startsWith(`/${lp}/`))
       ) {
         const stripped = path.slice(`/${lp}`.length) || "/";
@@ -309,21 +316,14 @@ export function normalizeInternal(href: string, c: LinkContext): string {
   }
 
   // Relative path — resolve against the current page's directory.
-  // Canonical URLs have no trailing slash, so we have to
-  // figure out ourselves whether the URL points at a file or a directory:
-  //   - Index page (URL like `/vl-handbook`)  → URL IS the directory.
-  //   - Sub-page  (URL like `/vl-handbook/x`) → directory is the URL up
-  //     to and including the last slash.
-  // Without the pageIsIndex branch, `./foo` from `/vl-handbook` would
-  // resolve to `/foo` (treating the slug as a file at the site root)
-  // instead of the intended `/vl-handbook/foo`.
+  const currentNoBase = stripSiteBase(c.currentUrl, c.siteBase);
   let base: string;
   if (c.pageIsIndex) {
-    base = c.currentUrl.endsWith("/") ? c.currentUrl : `${c.currentUrl}/`;
-  } else if (c.currentUrl.endsWith("/")) {
-    base = c.currentUrl;
+    base = currentNoBase.endsWith("/") ? currentNoBase : `${currentNoBase}/`;
+  } else if (currentNoBase.endsWith("/")) {
+    base = currentNoBase;
   } else {
-    base = c.currentUrl.slice(0, c.currentUrl.lastIndexOf("/") + 1);
+    base = currentNoBase.slice(0, currentNoBase.lastIndexOf("/") + 1);
   }
   const url = new URL(path, `https://x${base}`);
   return served(url.pathname);
@@ -416,8 +416,15 @@ function processHomeFrontmatter(front: Record<string, unknown>, linkContext: Lin
 }
 
 export async function renderMarkdown(input: RenderInput): Promise<RenderOutput> {
-  const { source, linkContext, renderDiagram, resolveInclude, resolveCodeInclude, resolveXref } =
-    input;
+  const {
+    source,
+    linkContext,
+    rewriteImage,
+    renderDiagram,
+    resolveInclude,
+    resolveCodeInclude,
+    resolveXref,
+  } = input;
   // The options object turns off gray-matter's cache, which hands every
   // parse of the same text one shared `data` object: processHomeFrontmatter
   // mutates it, so a second render would escape its output again.
@@ -451,7 +458,7 @@ export async function renderMarkdown(input: RenderInput): Promise<RenderOutput> 
 
   const ast = await tokensToAst(tokens, {
     rewriteLink: (href) => normalizeInternal(href, linkContext),
-    rewriteImage: (src) => src,
+    rewriteImage: rewriteImage ?? ((src) => src),
     renderDiagram,
     resolveInclude,
     resolveCodeInclude,

@@ -4,6 +4,7 @@
 // search dialog, loaded only when an agent calls it.
 
 import type { LocaleConfig, VellumConfig } from "../shared/types";
+import { stripSiteBase } from "../shared/paths";
 
 interface ModelContextTool {
   name: string;
@@ -109,8 +110,8 @@ function findLocale(locales: LocaleConfig[], value: string): LocaleConfig | unde
 
 // The locale of the page the reader is on, from its URL's prefix.
 function currentLocale(config: VellumConfig): LocaleConfig | undefined {
-  const { locales, defaultLocale } = config.site;
-  const first = location.pathname.split("/")[1] ?? "";
+  const { locales, defaultLocale, base } = config.site;
+  const first = stripSiteBase(location.pathname, base).split("/")[1] ?? "";
   return (
     locales.find((l) => l.prefix && l.prefix === first) ??
     locales.find((l) => !l.prefix) ??

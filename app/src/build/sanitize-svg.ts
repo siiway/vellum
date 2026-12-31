@@ -1,12 +1,19 @@
-// Build-time SVG sanitizer for externally rendered Mermaid diagrams (Kroki)
-// and custom SVG icons from repo configs (`socialLinks[].icon.svg`).
+// Build-time SVG sanitizer for externally rendered Mermaid diagrams (Kroki),
+// custom SVG icons from repo configs (`socialLinks[].icon.svg`), and `.svg`
+// images copied from docs repos into `_vellum/media/`.
 //
 // Parses with htmlparser2 (`html-dom-parser`) and re-serializes from the DOM
-// tree, dropping active elements, event-handler attributes, and unsafe URL
-// schemes so embedded SVGs cannot execute script via dangerouslySetInnerHTML.
+// tree, dropping active elements, XML namespace bypasses, HTML foreign-content
+// breakout elements, event-handler attributes, and unsafe URL schemes so SVGs
+// are safe both inline in HTML (`dangerouslySetInnerHTML`) and when opened
+// directly as standalone `image/svg+xml`.
 
 import htmlToDOM from "html-dom-parser/lib/server/html-to-dom";
 import { isSafeHref, isSafeImageSrc } from "../shared/url";
+
+// Bump whenever sanitization rules change so disk-cached SVGs (e.g. Kroki)
+// are invalidated automatically.
+export const SVG_SANITIZER_VERSION = 2;
 
 interface DomNode {
   type: string;
@@ -42,15 +49,104 @@ const BLOCKED_TAGS = new Set([
   "handler",
   "listener",
   "discard",
+  // HTML rawtext / template breakout elements.
+  "plaintext",
+  "xmp",
+  "noembed",
+  "noframes",
+  "noscript",
+  "template",
 ]);
 
+// Explicit SVG element allowlist used outside `<foreignObject>` (and whenever
+// `allowForeignObject` is false). Prevents HTML elements like `<p>`, `<div>`,
+// or `<table>` from breaking out of `<svg>` into HTML mode in HTML5 parsers.
+const SVG_ALLOWED_TAGS = new Set([
+  "svg",
+  "g",
+  "defs",
+  "symbol",
+  "use",
+  "title",
+  "desc",
+  "metadata",
+  "style",
+  "a",
+  "path",
+  "rect",
+  "circle",
+  "ellipse",
+  "line",
+  "polyline",
+  "polygon",
+  "text",
+  "tspan",
+  "textpath",
+  "image",
+  "marker",
+  "pattern",
+  "clippath",
+  "mask",
+  "lineargradient",
+  "radialgradient",
+  "stop",
+  "switch",
+  "view",
+  "filter",
+  "feblend",
+  "fecolormatrix",
+  "fecomponenttransfer",
+  "fecomposite",
+  "feconvolvematrix",
+  "fediffuselighting",
+  "fedisplacementmap",
+  "fedistantlight",
+  "fedropshadow",
+  "feflood",
+  "fefunca",
+  "fefuncb",
+  "fefuncg",
+  "fefuncr",
+  "fegaussianblur",
+  "feimage",
+  "femerge",
+  "femergenode",
+  "femorphology",
+  "feoffset",
+  "fepointlight",
+  "fespecularlighting",
+  "fespotlight",
+  "fetile",
+  "feturbulence",
+]);
+
+// SVG HTML-integration-point text elements: only plain text children are
+// allowed inside `<title>` and `<desc>` so nested `<style>` or HTML tags can
+// never switch htmlparser2 into HTML RAWTEXT mode.
+const TEXT_ONLY_SVG_TAGS = new Set(["title", "desc"]);
+
 const HTML_VOID_TAGS = new Set(["br", "hr", "img", "wbr", "col"]);
-const VALID_NAME_RE = /^[a-zA-Z_:][a-zA-Z0-9_.:-]*$/;
+// Disallow `:` in element names so XML namespace prefixes (`<x:script>`,
+// `<h:iframe>`, `<x:foreignObject>`) cannot bypass tag filtering in standalone
+// `image/svg+xml` documents.
+const VALID_TAG_RE = /^[a-zA-Z_][a-zA-Z0-9_.-]*$/;
+const VALID_ATTR_RE = /^[a-zA-Z_:][a-zA-Z0-9_.:-]*$/;
+const ALLOWED_PREFIXED_ATTRS = new Set([
+  "xlink:href",
+  "xlink:title",
+  "xml:space",
+  "xml:lang",
+  "xml:id",
+]);
 const SAFE_FRAGMENT_RE = /^#[^\s]*$/;
+const SVG_NS = "http://www.w3.org/2000/svg";
+const XHTML_NS = "http://www.w3.org/1999/xhtml";
+const XLINK_NS = "http://www.w3.org/1999/xlink";
 
 export interface SanitizeSvgOptions {
   // Mermaid embeds HTML labels inside `<foreignObject>` — keep it for Kroki
-  // diagrams (while still sanitizing its subtree), drop it for simple icons.
+  // diagrams (while still sanitizing its subtree), drop it for simple icons
+  // and standalone repo SVGs.
   allowForeignObject?: boolean;
   // Mermaid diagrams ship an inline `<style>` block; custom repo icon SVGs
   // must not inject global CSS into the page.
@@ -67,10 +163,10 @@ export function sanitizeSvg(svg: string, opts: SanitizeSvgOptions = {}): string 
   });
   const root = nodes.find((n) => n.type === "tag" && n.name?.toLowerCase() === "svg");
   if (!root) return "";
-  return serializeNode(root, opts);
+  return serializeNode(root, opts, false);
 }
 
-function serializeNode(node: DomNode, opts: SanitizeSvgOptions): string {
+function serializeNode(node: DomNode, opts: SanitizeSvgOptions, inForeignObject: boolean): string {
   if (node.type === "text") {
     return escapeText(node.data ?? "");
   }
@@ -78,46 +174,96 @@ function serializeNode(node: DomNode, opts: SanitizeSvgOptions): string {
     return "";
   }
   const tag = node.name ?? "";
-  if (!VALID_NAME_RE.test(tag)) return "";
+  if (!VALID_TAG_RE.test(tag)) return "";
   const lower = tag.toLowerCase();
   if (BLOCKED_TAGS.has(lower)) return "";
-  if (lower === "foreignobject" && !opts.allowForeignObject) return "";
 
-  const attrs = serializeAttrs(lower, node.attribs ?? {});
+  if (lower === "foreignobject") {
+    if (!opts.allowForeignObject) return "";
+    const attrs = serializeAttrs(lower, node.attribs ?? {}, opts);
+    const inner = (node.children ?? []).map((c) => serializeNode(c, opts, true)).join("");
+    return `<${tag}${attrs}>${inner}</${tag}>`;
+  }
+
+  // Outside `<foreignObject>`, allow only real SVG elements so HTML breakout
+  // elements (`<p>`, `<div>`, `<table>`, etc.) cannot exit SVG foreign content.
+  if (!inForeignObject && !SVG_ALLOWED_TAGS.has(lower)) {
+    return "";
+  }
+
+  const attrs = serializeAttrs(lower, node.attribs ?? {}, opts);
 
   if (lower === "style") {
-    if (!opts.allowStyle) return "";
+    // Disallow `<style>` inside `<foreignObject>` (and `<title>`/`<desc>` are
+    // handled as text-only below).
+    if (!opts.allowStyle || inForeignObject) return "";
     const rawCss = (node.children ?? [])
       .filter((c) => c.type === "text")
       .map((c) => c.data ?? "")
       .join("");
     const css = stripCssImports(rawCss)
-      // Escape every `<` as a CSS escape (`\3c `) so entity/CDATA-decoded
-      // markup (`&lt;script&gt;`, `&lt;img&gt;`, `</style>`) can never be
-      // parsed as tags inside SVG foreign-content DATA state, while preserving
-      // combinators like `#a > .b`.
-      .replace(/</g, "\\3c ");
+      // Escape both `<` (`\3c `) and `&` (`\26 `) as CSS escapes so neither
+      // HTML5 foreign-content DATA state nor standalone XML parsers can ever
+      // decode entities (double-encoded `&amp;lt;`, `@&#x69;mport`), break out
+      // via `innerHTML` round-trips, or choke on bare `&` in XML.
+      .replace(/</g, "\\3c ")
+      .replace(/&/g, "\\26 ");
     return `<${tag}${attrs}>${css}</${tag}>`;
+  }
+
+  if (!inForeignObject && TEXT_ONLY_SVG_TAGS.has(lower)) {
+    const text = (node.children ?? [])
+      .filter((c) => c.type === "text")
+      .map((c) => escapeText(c.data ?? ""))
+      .join("");
+    return `<${tag}${attrs}>${text}</${tag}>`;
   }
 
   if (HTML_VOID_TAGS.has(lower)) {
     return `<${tag}${attrs} />`;
   }
 
-  const inner = (node.children ?? []).map((c) => serializeNode(c, opts)).join("");
+  const inner = (node.children ?? []).map((c) => serializeNode(c, opts, inForeignObject)).join("");
   return `<${tag}${attrs}>${inner}</${tag}>`;
 }
 
-function serializeAttrs(tagLower: string, attribs: Record<string, string>): string {
+function serializeAttrs(
+  tagLower: string,
+  attribs: Record<string, string>,
+  opts: SanitizeSvgOptions,
+): string {
   let out = "";
   for (const [name, value] of Object.entries(attribs)) {
-    if (!VALID_NAME_RE.test(name)) continue;
+    if (!VALID_ATTR_RE.test(name)) continue;
     const attrLower = name.toLowerCase();
-    // Strip all inline event handlers and form/srcdoc execution vectors.
-    if (attrLower.startsWith("on")) continue;
-    if (attrLower === "srcdoc" || attrLower === "formaction" || attrLower === "action") continue;
 
-    if (attrLower === "href" || attrLower === "xlink:href") {
+    // Restrict XML namespace declarations so arbitrary prefixes (e.g.
+    // `xmlns:x="..."`, `xmlns:xl="..."`) cannot introduce scriptable elements
+    // or alternate xlink bindings in standalone `image/svg+xml` documents.
+    if (attrLower === "xmlns") {
+      const ns = value.trim();
+      if (ns !== SVG_NS && !(opts.allowForeignObject && ns === XHTML_NS)) continue;
+      out += ` ${name}="${escapeAttr(ns)}"`;
+      continue;
+    }
+    if (attrLower.startsWith("xmlns:")) {
+      if (attrLower === "xmlns:xlink" && value.trim() === XLINK_NS) {
+        out += ` ${name}="${escapeAttr(XLINK_NS)}"`;
+      }
+      continue;
+    }
+    if (attrLower.includes(":") && !ALLOWED_PREFIXED_ATTRS.has(attrLower)) {
+      continue;
+    }
+
+    const localAttr = attrLower.includes(":")
+      ? attrLower.slice(attrLower.indexOf(":") + 1)
+      : attrLower;
+    // Strip all inline event handlers and form/srcdoc execution vectors.
+    if (localAttr.startsWith("on")) continue;
+    if (localAttr === "srcdoc" || localAttr === "formaction" || localAttr === "action") continue;
+
+    if (localAttr === "href") {
       if (tagLower === "use") {
         // `<use>` may only reference same-document fragments, never external SVGs.
         if (!SAFE_FRAGMENT_RE.test(value.trim())) continue;
@@ -126,7 +272,7 @@ function serializeAttrs(tagLower: string, attribs: Record<string, string>): stri
       } else if (!isSafeHref(value)) {
         continue;
       }
-    } else if (attrLower === "src") {
+    } else if (localAttr === "src") {
       if (!isSafeImageSrc(value)) continue;
     }
 

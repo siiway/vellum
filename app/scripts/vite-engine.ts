@@ -24,6 +24,9 @@ import type {
 } from "estree";
 import { build, type Plugin, type ResolvedConfig } from "vite";
 import type { PluginContext } from "rollup";
+import type { EngineManifest } from "../src/shared/engine";
+
+export type { EngineManifest };
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const TABLE = "virtual:vellum-engine";
@@ -46,17 +49,6 @@ const COMMONJS = ["react", "react/jsx-runtime", "react-dom"];
 
 // What `import { usePage } from "vellum"` gives a component.
 const VELLUM = path.join(ROOT, "src/web/vellum.ts");
-
-export interface EngineManifest {
-  // By specifier: the module's file, then the files it imports, directly or
-  // not, all under the client build's directory.
-  modules: Record<string, string[]>;
-  // The loaders' file and the files it imports.
-  loaders: string[];
-  // The specifiers of the modules with a default export: the CommonJS
-  // packages', which a CommonJS require() gets (src/build/react.ts).
-  defaults: string[];
-}
 
 // The specifiers of the engine's modules.
 export function engineModules(root = ROOT): string[] {

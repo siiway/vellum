@@ -15,11 +15,12 @@ import { tmpdir } from "node:os";
 import { readFile, readdir, realpath, rm } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import type { RepoConfig, RepoVersion } from "../shared/types";
+import { DEFAULT_APP_ROOT, getBuildContext } from "./context";
 import { memo } from "./memo";
 
-// The `app/` directory.
-export const APP_ROOT = resolve(import.meta.dirname, "../..");
-const SOURCES_DIR = join(APP_ROOT, ".sources");
+// Default repository root (`app/`). Prefer `getBuildContext().rootDir` inside
+// build operations so builds from arbitrary project directories work.
+export const APP_ROOT = DEFAULT_APP_ROOT;
 
 // Used as the ref of a repo that doesn't declare a branch (typical for local).
 export const LOCAL_REF = "local";
@@ -54,8 +55,9 @@ export function isGitHub(repo: RepoConfig): boolean {
 
 // The directory holding the repo's files.
 export function repoDir(repo: RepoConfig): string {
-  if (!isGitHub(repo)) return resolve(APP_ROOT, repo.localPath ?? `local-docs/${repo.slug}`);
-  return join(SOURCES_DIR, repo.slug);
+  const ctx = getBuildContext();
+  if (!isGitHub(repo)) return resolve(ctx.rootDir, repo.localPath ?? `local-docs/${repo.slug}`);
+  return join(ctx.sourcesDir, repo.slug);
 }
 
 // --- Files --------------------------------------------------------------------
@@ -108,17 +110,29 @@ export async function fetchFirstSourceFile(
 }
 
 // Every file in the repo, as sorted `/`-separated paths relative to its
-// directory. Skips `.git` and `node_modules`.
+// directory. Skips `.git`, `node_modules`, and the active build's own output,
+// client, cache, source-clone, and staging directories (important when a
+// single-repo site sets `docsRoot: ""` at the project root).
 export function listSourceFiles(repo: RepoConfig): Promise<string[]> {
   return memo(`files:${repo.slug}`, async () => {
+    const ctx = getBuildContext();
     const root = repoDir(repo);
+    const ignoredDirs = new Set(
+      [ctx.outDir, ctx.clientDir, ctx.sourcesDir, ctx.cacheDir, ctx.stageDir].map((d) =>
+        resolve(d),
+      ),
+    );
     const out: string[] = [];
     const walk = async (dir: string) => {
       for (const e of await readdir(dir, { withFileTypes: true })) {
         if (e.name === ".git" || e.name === "node_modules") continue;
         const full = join(dir, e.name);
-        if (e.isDirectory()) await walk(full);
-        else if (e.isFile()) out.push(relative(root, full).split(sep).join("/"));
+        if (e.isDirectory()) {
+          if (ignoredDirs.has(resolve(full))) continue;
+          await walk(full);
+        } else if (e.isFile()) {
+          out.push(relative(root, full).split(sep).join("/"));
+        }
       }
     };
     if (existsSync(root)) await walk(root);
@@ -258,10 +272,11 @@ export async function remoteSha(repo: RepoConfig): Promise<string> {
   return sha;
 }
 
-// Most recent commit touching a path, for "last updated". Null for local
-// repos, which have no history of their own here.
+// Most recent commit touching a path, for "last updated". Works for both
+// GitHub clones and local docs inside a git repository; returns null outside
+// a git repo or when `site.lastUpdated === false`.
 export async function lastCommit(repo: RepoConfig, path: string): Promise<CommitInfo | null> {
-  if (!isGitHub(repo)) return null;
+  if (getBuildContext().config?.site.lastUpdated === false) return null;
   const commits = await memo(`commits:${repo.slug}`, () => loadCommits(repo));
   return commits.get(path) ?? null;
 }
@@ -269,9 +284,22 @@ export async function lastCommit(repo: RepoConfig, path: string): Promise<Commit
 // One pass over the history: the newest commit for every path. No rename
 // detection, which would need the blobs a partial clone doesn't have, and no
 // path quoting, which turns `指南.md` into an escaped string. Scoped to
-// `docsRoot` when set so large monorepos don't walk unrelated commits.
+// `docsRoot` (and the repo directory when nested in a larger git checkout)
+// so large monorepos don't walk unrelated commits.
 async function loadCommits(repo: RepoConfig): Promise<Map<string, CommitInfo>> {
-  const root = docsRootPrefix(repo.docsRoot).replace(/\/$/, "");
+  const dir = repoDir(repo);
+  if (!existsSync(dir)) return new Map();
+  let top: string;
+  try {
+    top = (await git(["rev-parse", "--show-toplevel"], dir, false)).trim();
+  } catch {
+    return new Map();
+  }
+  const [realTop, realDir] = await Promise.all([realpath(top), realpath(dir)]);
+  if (!isInside(realTop, realDir)) return new Map();
+  const relDir = relative(realTop, realDir).split(sep).join("/");
+  const docsSub = docsRootPrefix(repo.docsRoot).replace(/\/$/, "");
+  const scope = [relDir, docsSub].filter(Boolean).join("/");
   const args = [
     "-c",
     "core.quotePath=false",
@@ -279,36 +307,45 @@ async function loadCommits(repo: RepoConfig): Promise<Map<string, CommitInfo>> {
     "--no-renames",
     "--name-only",
     "--format=%x1e%H%x1f%aI%x1f%an",
-    ...(root ? ["--", root] : []),
+    ...(scope ? ["--", scope] : []),
   ];
-  const out = await git(args, repoDir(repo), false);
+  let out: string;
+  try {
+    out = await git(args, realTop, false);
+  } catch {
+    return new Map();
+  }
+  const stripPrefix = relDir ? `${relDir}/` : "";
   const map = new Map<string, CommitInfo>();
   for (const record of out.split("\x1e")) {
     const [head, ...files] = record.split(/\r?\n/);
     const [sha, iso, author] = (head ?? "").split("\x1f");
     if (!sha || !iso) continue;
     for (const file of files) {
-      if (file && !map.has(file)) map.set(file, { sha, iso, author: author || undefined });
+      if (!file) continue;
+      if (stripPrefix && !file.startsWith(stripPrefix)) continue;
+      const key = stripPrefix ? file.slice(stripPrefix.length) : file;
+      if (key && !map.has(key)) map.set(key, { sha, iso, author: author || undefined });
     }
   }
   return map;
 }
 
-// The commit of this repository (the app), or null outside a git checkout
+// The commit of the project repository, or null outside a git checkout
 // (a zip download, say).
-export async function appSha(): Promise<string | null> {
+export async function appSha(dir = getBuildContext().rootDir): Promise<string | null> {
   try {
-    return (await git(["rev-parse", "HEAD"], APP_ROOT, false)).trim();
+    return (await git(["rev-parse", "HEAD"], dir, false)).trim();
   } catch {
     return null;
   }
 }
 
-// Whether this repository's working tree has no uncommitted changes (so
+// Whether the project repository's working tree has no uncommitted changes (so
 // `appSha()` accurately identifies the config, app code, and local docs).
-export async function isWorkingTreeClean(): Promise<boolean> {
+export async function isWorkingTreeClean(dir = getBuildContext().rootDir): Promise<boolean> {
   try {
-    const out = await git(["status", "--porcelain"], APP_ROOT, false);
+    const out = await git(["status", "--porcelain"], dir, false);
     return out.trim() === "";
   } catch {
     return false;

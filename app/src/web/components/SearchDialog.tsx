@@ -31,6 +31,7 @@ import {
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { makeStyles } from "../css";
 import { useVellum } from "../context";
+import { prependSiteBase } from "../../shared/paths";
 import { isComposing } from "../keys";
 import { addRecent, clearRecent, loadRecent, removeRecent } from "../recentSearches";
 
@@ -391,6 +392,11 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
 
   // Flat list for keyboard navigation that preserves visual order.
   const flat = useMemo(() => grouped.flatMap(([, h]) => h), [grouped]);
+  const multiRepo = useMemo(
+    () => data.config.repos.filter((r) => !r.excludeFromSearch).length > 1,
+    [data.config.repos],
+  );
+  const seeAllLabel = t(multiRepo ? "ui.search.seeAllResults" : "ui.search.seeAllResultsSingle");
 
   const persistRecent = useCallback((query: string) => setRecent(addRecent(query)), []);
 
@@ -410,9 +416,20 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
     onOpenChange(false);
     const localePrefix =
       data.config.site.locales.find((l) => l.code === data.route.localeCode)?.prefix ?? "";
-    const base = localePrefix ? `/${localePrefix}/search` : "/search";
+    const base = prependSiteBase(
+      localePrefix ? `/${localePrefix}/search` : "/search",
+      data.config.site.base,
+    );
     navigate(q ? `${base}?q=${encodeURIComponent(q)}` : base);
-  }, [navigate, onOpenChange, persistRecent, q, data.config.site.locales, data.route.localeCode]);
+  }, [
+    navigate,
+    onOpenChange,
+    persistRecent,
+    q,
+    data.config.site.locales,
+    data.config.site.base,
+    data.route.localeCode,
+  ]);
 
   // Keyboard navigation.
   const onKeyDown = useCallback(
@@ -548,11 +565,11 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
                   }}
                   role="button"
                   tabIndex={0}
-                  aria-label={`${t("ui.search.seeAllResults")} "${q}"`}
+                  aria-label={`${seeAllLabel} "${q}"`}
                 >
                   <Globe24Regular />
                   <span>
-                    {t("ui.search.seeAllResults")} "{q}"
+                    {seeAllLabel} "{q}"
                   </span>
                   <ChevronRight20Regular className="seeAllArrow" />
                 </div>
@@ -561,6 +578,7 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
               {grouped.length > 0 && (
                 <div id={listboxId} role="listbox" aria-label={t("ui.search")}>
                   {grouped.map(([repo, items], groupIndex) => {
+                    const showGroupHeader = multiRepo;
                     let runningIdx = 0;
                     // Find this group's starting index by summing earlier groups' sizes.
                     for (const [r, list] of grouped) {
@@ -571,17 +589,19 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
                     return (
                       <div
                         key={repo}
-                        role="group"
-                        aria-labelledby={groupLabelId}
+                        role={showGroupHeader ? "group" : undefined}
+                        aria-labelledby={showGroupHeader ? groupLabelId : undefined}
                         className={styles.group}
                       >
-                        <Caption1
-                          id={groupLabelId}
-                          role="presentation"
-                          className={styles.groupHeader}
-                        >
-                          {repo}
-                        </Caption1>
+                        {showGroupHeader && (
+                          <Caption1
+                            id={groupLabelId}
+                            role="presentation"
+                            className={styles.groupHeader}
+                          >
+                            {repo}
+                          </Caption1>
+                        )}
                         {items.map((h, j) => {
                           const idx = runningIdx + j;
                           const isActive = idx === activeIdx;

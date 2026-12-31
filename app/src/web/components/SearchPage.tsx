@@ -31,6 +31,7 @@ import {
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { makeStyles } from "../css";
 import { useVellum } from "../context";
+import { prependSiteBase } from "../../shared/paths";
 import { isComposing } from "../keys";
 import { SearchField } from "./SearchField";
 import { addRecent, clearRecent, loadRecent, removeRecent } from "../recentSearches";
@@ -544,15 +545,20 @@ export function SearchPage() {
   // The repos a cross-repo search covers, offered as scopes on the start
   // screen.
   const searchable = useMemo(() => repos.filter((r) => !r.excludeFromSearch), [repos]);
+  const multiRepo = searchable.length > 1;
   const word = t("ui.search.tip.word");
   const tips: [string, string][] = [
     [t("ui.search.tip.phraseExample"), t("ui.search.tip.phrase")],
     [`-${word}`, t("ui.search.tip.exclude")],
     [`title:${word}`, t("ui.search.tip.title")],
-    [
-      `repo:${(searchable[0] ?? repos[0])?.slug ?? t("ui.search.tip.slug")}`,
-      t("ui.search.tip.repo"),
-    ],
+    ...(multiRepo
+      ? [
+          [
+            `repo:${(searchable[0] ?? repos[0])?.slug ?? t("ui.search.tip.slug")}`,
+            t("ui.search.tip.repo"),
+          ] as [string, string],
+        ]
+      : []),
   ];
 
   // Completions for the word at the caret (querySuggestions.ts), shown under
@@ -571,9 +577,9 @@ export function SearchPage() {
   const suggestions = useMemo(() => {
     if (!focused || dismissed || composing) return [];
     const qualifiers: Qualifier[] = [{ key: "title", detail: t("ui.search.tip.title") }];
-    if (!scope) qualifiers.push({ key: "repo", detail: t("ui.search.tip.repo") });
-    return suggestQuery(q, caret ?? q.length, qualifiers, scope ? [] : searchable);
-  }, [focused, q, dismissed, composing, caret, scope, searchable, t]);
+    if (!scope && multiRepo) qualifiers.push({ key: "repo", detail: t("ui.search.tip.repo") });
+    return suggestQuery(q, caret ?? q.length, qualifiers, !scope && multiRepo ? searchable : []);
+  }, [focused, q, dismissed, composing, caret, scope, multiRepo, searchable, t]);
   useEffect(() => setActiveSuggestion(-1), [q, caret]);
 
   // Sets the query from code (the URL, a recent search, the clear button):
@@ -803,7 +809,7 @@ export function SearchPage() {
           {t("ui.search")}
         </Title2>
         <Body1 as="p" className={styles.subtitle}>
-          {t("ui.search.fullPageSubtitle")}
+          {t(multiRepo ? "ui.search.fullPageSubtitle" : "ui.search.fullPageSubtitleSingle")}
         </Body1>
       </header>
 
@@ -890,7 +896,7 @@ export function SearchPage() {
           Tab values are strings (FluentUI's TabValue is `string | number`),
           so we map the null "all repos" sentinel to a literal "__all__" at
           the boundary. */}
-      {(started || scope) && (
+      {(started || scope) && multiRepo && (
         <TabList
           className={styles.filters}
           selectedValue={scope ?? "__all__"}
@@ -910,7 +916,11 @@ export function SearchPage() {
                 value={r.slug}
                 icon={
                   r.logo ? (
-                    <Image src={r.logo} alt="" className={styles.filterChipIcon} />
+                    <Image
+                      src={prependSiteBase(r.logo, data.config.site.base)}
+                      alt=""
+                      className={styles.filterChipIcon}
+                    />
                   ) : undefined
                 }
               >
@@ -986,7 +996,11 @@ export function SearchPage() {
                     }}
                   >
                     {r.logo ? (
-                      <Image src={r.logo} alt="" className={styles.repoLogo} />
+                      <Image
+                        src={prependSiteBase(r.logo, data.config.site.base)}
+                        alt=""
+                        className={styles.repoLogo}
+                      />
                     ) : (
                       <Document24Regular className={styles.repoIcon} />
                     )}
@@ -1044,7 +1058,9 @@ export function SearchPage() {
             <Body1Strong>
               {t("ui.search.empty")} "{q}"
             </Body1Strong>
-            <Caption1>{t("ui.search.noResultsHint")}</Caption1>
+            <Caption1>
+              {t(multiRepo ? "ui.search.noResultsHint" : "ui.search.noResultsHintSingle")}
+            </Caption1>
           </div>
         )}
 
@@ -1059,15 +1075,28 @@ export function SearchPage() {
           }
           const groupLabelId = `${suggestId}-group-${slug}`;
           return (
-            <div key={slug} role="group" aria-labelledby={groupLabelId} className={styles.group}>
-              <div id={groupLabelId} role="presentation" className={styles.groupHeader}>
-                {group.logo && <Image src={group.logo} alt="" className={styles.groupLogo} />}
-                <Text className={styles.groupTitle}>{group.displayName}</Text>
-                <Caption1 className={styles.groupCount}>
-                  · {group.hits.length}{" "}
-                  {group.hits.length === 1 ? t("ui.search.result") : t("ui.search.results")}
-                </Caption1>
-              </div>
+            <div
+              key={slug}
+              role={multiRepo ? "group" : undefined}
+              aria-labelledby={multiRepo ? groupLabelId : undefined}
+              className={styles.group}
+            >
+              {multiRepo && (
+                <div id={groupLabelId} role="presentation" className={styles.groupHeader}>
+                  {group.logo && (
+                    <Image
+                      src={prependSiteBase(group.logo, data.config.site.base)}
+                      alt=""
+                      className={styles.groupLogo}
+                    />
+                  )}
+                  <Text className={styles.groupTitle}>{group.displayName}</Text>
+                  <Caption1 className={styles.groupCount}>
+                    · {group.hits.length}{" "}
+                    {group.hits.length === 1 ? t("ui.search.result") : t("ui.search.results")}
+                  </Caption1>
+                </div>
+              )}
               {group.hits.map((h, j) => {
                 const idx = runningIdx + j;
                 const isActive = idx === activeIdx;

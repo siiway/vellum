@@ -6,41 +6,76 @@
       "type": "string"
     },
     "site": {
-      "$ref": "#/definitions/SiteConfig",
-      "description": "Site-wide settings (brand, locales, landing page)."
+      "$ref": "#/definitions/VellumUserSiteConfig",
+      "description": "Site-wide settings (brand, base path, locales, landing page, head tags, custom CSS)."
     },
     "repos": {
       "type": "array",
       "items": {
         "$ref": "#/definitions/RepoConfig"
       },
-      "description": "Documentation sources rendered by this Vellum deployment."
+      "description": "Documentation sources rendered by this Vellum deployment. Omit to run in single-repo mode with clean root URLs."
+    },
+    "docsRoot": {
+      "type": "string",
+      "description": "Single-repo shorthand: directory containing markdown files relative to the project root. Defaults to \"docs\" if present, else project root. Ignored when `repos` is set."
+    },
+    "editLinkPattern": {
+      "type": "string",
+      "description": "Single-repo shorthand: template for the \"Edit this page\" footer link (`:path` is replaced with the docs-root-relative path)."
+    },
+    "localeDirs": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Single-repo shorthand: source directory of each locale's pages relative to docsRoot, keyed by locale code."
+    },
+    "landingPage": {
+      "type": "string",
+      "description": "Single-repo shorthand: path the site root URL redirects to (relative to the docs root)."
+    },
+    "sidebar": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/SidebarGroup"
+      },
+      "description": "Single-repo shorthand: inline sidebar groups."
     },
     "nav": {
       "type": "array",
       "items": {
         "$ref": "#/definitions/NavItem"
       },
-      "description": "Site-level top navigation. Each repo can also declare its own nav (vellum.json `nav` or VitePress themeConfig.nav) which takes precedence inside that repo."
+      "description": "Site-level top navigation. Each repo can also declare its own nav (inline `nav`, vellum.json `nav`, or VitePress themeConfig.nav) which takes precedence inside that repo."
+    },
+    "host": {
+      "$ref": "#/definitions/HostTarget",
+      "description": "Hosting platform preset controlling generated platform files (`_redirects`, `_headers`). Defaults to \"static\" in single-repo mode and \"cloudflare\" when `repos` is configured."
+    },
+    "diagrams": {
+      "$ref": "#/definitions/DiagramsConfig",
+      "description": "Build-time diagram rendering options. Mermaid renders client-side by default (`kroki: false`) so private docs are not sent to a third-party service."
     }
   },
-  "required": [
-    "site",
-    "repos"
-  ],
   "additionalProperties": false,
   "definitions": {
-    "SiteConfig": {
+    "VellumUserSiteConfig": {
       "type": "object",
       "properties": {
         "title": {
           "type": "string",
-          "description": "Brand name shown in the NavBar and as the page <title> suffix."
+          "description": "Brand name shown in the NavBar and as the page <title> suffix. Inferred from package.json or directory name when omitted."
         },
         "url": {
           "type": "string",
           "description": "Public origin of the site, e.g. \"https://docs.example.com\". Used for absolute canonical / Open Graph / hreflang URLs, the sitemap and the files for AI agents (/.well-known/ and the Link headers on /); without it those URLs stay root-relative and neither the sitemap nor the agent files are written.",
           "pattern": "^https?://[^/]+$"
+        },
+        "base": {
+          "type": "string",
+          "description": "Base URL path when deployed under a subpath (e.g. \"/my-repo/\" for GitHub Pages project sites). Defaults to \"/\".",
+          "pattern": "^/([^?#\\\\]*)$"
         },
         "tagline": {
           "type": "string",
@@ -71,14 +106,14 @@
         },
         "defaultLocale": {
           "type": "string",
-          "description": "Locale code used when the URL has no locale prefix."
+          "description": "Locale code used when the URL has no locale prefix. Defaults to the first configured locale."
         },
         "locales": {
           "type": "array",
           "items": {
             "$ref": "#/definitions/LocaleConfig"
           },
-          "description": "All supported locales. Order is preserved in the language picker."
+          "description": "All supported locales. Order is preserved in the language picker. Defaults to `[{ \"code\": \"en\", \"label\": \"English\", \"prefix\": \"\" }]`."
         },
         "socialLinks": {
           "type": "array",
@@ -100,14 +135,26 @@
         "contentSignal": {
           "$ref": "#/definitions/ContentSignal",
           "description": "How AI may use the site's content, written to robots.txt as a Content-Signal line (https://contentsignals.org), e.g. { \"search\": true, \"ai-input\": true, \"ai-train\": false } → \"Content-Signal: search=yes, ai-input=yes, ai-train=no\". Signals left out state no preference."
+        },
+        "lastUpdated": {
+          "type": "boolean",
+          "description": "Whether to populate each page's \"Last updated\" timestamp from git history. Defaults to true."
+        },
+        "head": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HeadTag"
+          },
+          "description": "Extra `<head>` elements appended to every rendered HTML page, using VitePress-style tuples `[tag, attrs, content?]`."
+        },
+        "customCss": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Project-relative CSS file paths bundled into `/assets/` and linked in every page's `<head>`."
         }
       },
-      "required": [
-        "title",
-        "homepageRepo",
-        "defaultLocale",
-        "locales"
-      ],
       "additionalProperties": false
     },
     "LocaleConfig": {
@@ -209,6 +256,45 @@
       },
       "additionalProperties": false
     },
+    "HeadTag": {
+      "anyOf": [
+        {
+          "type": "array",
+          "minItems": 2,
+          "items": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          ],
+          "maxItems": 2
+        },
+        {
+          "type": "array",
+          "minItems": 3,
+          "items": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "maxItems": 3
+        }
+      ]
+    },
     "RepoConfig": {
       "type": "object",
       "properties": {
@@ -305,6 +391,24 @@
             }
           },
           "description": "Per-repo search synonyms. Layered on top of the site-level alias map (and the built-in baseline) when searching within this repo. Use for vocabulary that only makes sense for this product — e.g. mapping a code-name to its public-facing term."
+        },
+        "mountAtRoot": {
+          "type": "boolean",
+          "description": "When true, this repo's pages are served at `/{localePrefix}/{pagePath}` without a `/{slug}` URL segment. Enabled automatically in single-repo mode."
+        },
+        "sidebar": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SidebarGroup"
+          },
+          "description": "Inline sidebar groups for this repo. Takes precedence over vellum.json, VitePress config, and directory listing."
+        },
+        "nav": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/NavItem"
+          },
+          "description": "Inline per-repo top navigation override."
         }
       },
       "required": [
@@ -365,6 +469,52 @@
       ],
       "additionalProperties": false
     },
+    "SidebarGroup": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SidebarItem"
+          }
+        },
+        "collapsed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "text",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "SidebarItem": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "link": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SidebarItem"
+          }
+        },
+        "collapsed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
     "NavItem": {
       "type": "object",
       "properties": {
@@ -405,6 +555,28 @@
           ]
         }
       ]
+    },
+    "HostTarget": {
+      "type": "string",
+      "enum": [
+        "cloudflare",
+        "static",
+        "netlify",
+        "vercel"
+      ]
+    },
+    "DiagramsConfig": {
+      "type": "object",
+      "properties": {
+        "kroki": {
+          "type": [
+            "boolean",
+            "string"
+          ],
+          "description": "Build-time Mermaid SVG pre-rendering via Kroki. Defaults to false (client-side rendering). Set to true to use https://kroki.io (or VELLUM_KROKI_URL), or pass a custom Kroki origin URL."
+        }
+      },
+      "additionalProperties": false
     }
   },
   "$id": "https://siiway.org/vellum/site-schema.json",

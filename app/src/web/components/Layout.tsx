@@ -15,7 +15,7 @@ import { makeStyles } from "../css";
 import { useState, useEffect, lazy, Suspense } from "react";
 import { useVellum } from "../context";
 import { isComposing } from "../keys";
-import { canonicalHref } from "../../shared/paths";
+import { canonicalHref, localizeConfigHref } from "../../shared/paths";
 import { canonicalLocaleCode, type NavItem } from "../../shared/types";
 import { NavBar } from "./NavBar";
 import { Sidebar } from "./Sidebar";
@@ -81,6 +81,7 @@ const useStyles = makeStyles({
     display: "block",
     letterSpacing: "-0.015em",
     marginBlock: 0,
+    scrollMarginTop: "68px",
   },
   description: {
     display: "block",
@@ -179,7 +180,10 @@ export function Layout() {
   const hasSidebar = !isHome && !isSearch && !isMsLearn && !isLanguages && sidebar.length > 0;
   const navItems = data.repoNav ?? config.nav ?? [];
   const hasDrawer = hasSidebar || navItems.length > 0;
-  const local = (href: string) => canonicalHref(href, config, data.route.localeCode);
+  const local = (href: string) =>
+    data.repoNav
+      ? canonicalHref(href, config, data.route.localeCode)
+      : localizeConfigHref(href, config, data.route.localeCode);
   // The language of a page shown from another locale's.
   const { fallbackLocale } = page.meta;
   const lang = fallbackLocale ? canonicalLocaleCode(fallbackLocale) : undefined;
@@ -217,7 +221,7 @@ export function Layout() {
               <FallbackNotice />
               {page.meta.title && (
                 <header className={styles.hero} lang={lang}>
-                  <Title1 as="h1" className={styles.title}>
+                  <Title1 as="h1" id={page.meta.titleId} className={styles.title}>
                     {page.meta.title}
                   </Title1>
                   {page.meta.description && (

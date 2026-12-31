@@ -25,8 +25,8 @@ const OUTPUT_PATH = resolve(ROOT, "src/shared/site-schema.json");
 const config: Config = {
   path: TYPES_PATH,
   tsconfig: resolve(ROOT, "tsconfig.json"),
-  type: "VellumConfig",
-  // Keep only the types reachable from VellumConfig — we don't want every
+  type: "VellumUserConfig",
+  // Keep only the types reachable from VellumUserConfig — we don't want every
   // unrelated interface in types.ts ending up in $defs.
   expose: "export",
   jsDoc: "extended",
@@ -38,7 +38,7 @@ const config: Config = {
 
 console.log(`Reading ${TYPES_PATH}`);
 const generator = createGenerator(config);
-const generated = generator.createSchema("VellumConfig") as Schema;
+const generated = generator.createSchema("VellumUserConfig") as Schema;
 
 // --- Curated overrides ---------------------------------------------------
 //
@@ -56,17 +56,38 @@ interface OverrideTable {
 }
 
 const OVERRIDES: Record<string, OverrideTable> = {
-  VellumConfig: {
+  VellumUserConfig: {
     descriptions: {
-      site: "Site-wide settings (brand, locales, landing page).",
-      repos: "Documentation sources rendered by this Vellum deployment.",
-      nav: "Site-level top navigation. Each repo can also declare its own nav (vellum.json `nav` or VitePress themeConfig.nav) which takes precedence inside that repo.",
+      site: "Site-wide settings (brand, base path, locales, landing page, head tags, custom CSS).",
+      repos:
+        "Documentation sources rendered by this Vellum deployment. Omit to run in single-repo mode with clean root URLs.",
+      docsRoot:
+        'Single-repo shorthand: directory containing markdown files relative to the project root. Defaults to "docs" if present, else project root. Ignored when `repos` is set.',
+      editLinkPattern:
+        'Single-repo shorthand: template for the "Edit this page" footer link (`:path` is replaced with the docs-root-relative path).',
+      localeDirs:
+        "Single-repo shorthand: source directory of each locale's pages relative to docsRoot, keyed by locale code.",
+      landingPage:
+        "Single-repo shorthand: path the site root URL redirects to (relative to the docs root).",
+      sidebar: "Single-repo shorthand: inline sidebar groups.",
+      nav: "Site-level top navigation. Each repo can also declare its own nav (inline `nav`, vellum.json `nav`, or VitePress themeConfig.nav) which takes precedence inside that repo.",
+      host: 'Hosting platform preset controlling generated platform files (`_redirects`, `_headers`). Defaults to "static" in single-repo mode and "cloudflare" when `repos` is configured.',
+      diagrams:
+        "Build-time diagram rendering options. Mermaid renders client-side by default (`kroki: false`) so private docs are not sent to a third-party service.",
     },
   },
-  SiteConfig: {
+  DiagramsConfig: {
     descriptions: {
-      title: "Brand name shown in the NavBar and as the page <title> suffix.",
+      kroki:
+        "Build-time Mermaid SVG pre-rendering via Kroki. Defaults to false (client-side rendering). Set to true to use https://kroki.io (or VELLUM_KROKI_URL), or pass a custom Kroki origin URL.",
+    },
+  },
+  VellumUserSiteConfig: {
+    descriptions: {
+      title:
+        "Brand name shown in the NavBar and as the page <title> suffix. Inferred from package.json or directory name when omitted.",
       url: 'Public origin of the site, e.g. "https://docs.example.com". Used for absolute canonical / Open Graph / hreflang URLs, the sitemap and the files for AI agents (/.well-known/ and the Link headers on /); without it those URLs stay root-relative and neither the sitemap nor the agent files are written.',
+      base: 'Base URL path when deployed under a subpath (e.g. "/my-repo/" for GitHub Pages project sites). Defaults to "/".',
       tagline: "Short subtitle shown on the landing page hero.",
       logo: "URL of the site logo (SVG recommended).",
       favicon: "URL of the favicon.",
@@ -75,20 +96,28 @@ const OVERRIDES: Record<string, OverrideTable> = {
       footer: "Footer text rendered below every page.",
       homepageRepo:
         "Slug of the repo whose root acts as the site's landing page, served at /{locale prefix}. The NavBar brand link points here with the current locale preserved.",
-      defaultLocale: "Locale code used when the URL has no locale prefix.",
-      locales: "All supported locales. Order is preserved in the language picker.",
+      defaultLocale:
+        "Locale code used when the URL has no locale prefix. Defaults to the first configured locale.",
+      locales:
+        'All supported locales. Order is preserved in the language picker. Defaults to `[{ "code": "en", "label": "English", "prefix": "" }]`.',
       socialLinks:
         'Icon-only links rendered in the NavBar between the locale picker and theme toggle. Built-in icons cover github / gitlab / x / discord / slack / mastodon / bluesky / youtube / linkedin / instagram / facebook / npm / rss / stackoverflow / reddit / twitch / telegram; custom glyphs go via `{ svg: "<svg ...>" }`.',
       searchAliases:
         "Search synonyms. Each key is a term a reader might type; the value is the list of words the docs author probably used for the same concept. A reader searching for any of these terms also matches pages containing the others (alias hits score below primary hits). Merged on top of a built-in baseline (latex/math, auth/oauth, ws/websocket, …) so config only needs to spell out product-specific vocabulary.",
       contentSignal:
         'How AI may use the site\'s content, written to robots.txt as a Content-Signal line (https://contentsignals.org), e.g. { "search": true, "ai-input": true, "ai-train": false } → "Content-Signal: search=yes, ai-input=yes, ai-train=no". Signals left out state no preference.',
+      lastUpdated:
+        'Whether to populate each page\'s "Last updated" timestamp from git history. Defaults to true.',
+      head: "Extra `<head>` elements appended to every rendered HTML page, using VitePress-style tuples `[tag, attrs, content?]`.",
+      customCss:
+        "Project-relative CSS file paths bundled into `/assets/` and linked in every page's `<head>`.",
     },
     propertyPatches: {
       themeColor: {
         pattern: "^#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
       },
       url: { pattern: "^https?://[^/]+$" },
+      base: { pattern: "^/([^?#\\\\]*)$" },
       logo: { format: "uri-reference" },
       favicon: { format: "uri-reference" },
     },
@@ -139,6 +168,11 @@ const OVERRIDES: Record<string, OverrideTable> = {
         "Per-repo override for site.socialLinks. Shown in the NavBar while the reader is inside this repo. The repo's own vellum.json#socialLinks or VitePress themeConfig.socialLinks take higher priority when present.",
       searchAliases:
         "Per-repo search synonyms. Layered on top of the site-level alias map (and the built-in baseline) when searching within this repo. Use for vocabulary that only makes sense for this product — e.g. mapping a code-name to its public-facing term.",
+      mountAtRoot:
+        "When true, this repo's pages are served at `/{localePrefix}/{pagePath}` without a `/{slug}` URL segment. Enabled automatically in single-repo mode.",
+      sidebar:
+        "Inline sidebar groups for this repo. Takes precedence over vellum.json, VitePress config, and directory listing.",
+      nav: "Inline per-repo top navigation override.",
     },
     propertyPatches: {
       slug: { pattern: "^[a-z0-9][a-z0-9-]*$" },
@@ -266,7 +300,7 @@ function applyOverrides(root: Schema): void {
   // Either dialect; ts-json-schema-generator uses `definitions` (draft-07).
   const defs = root.$defs ?? root.definitions ?? {};
   for (const [typeName, table] of Object.entries(OVERRIDES)) {
-    const def = typeName === "VellumConfig" ? root : defs[typeName];
+    const def = typeName === "VellumUserConfig" ? root : defs[typeName];
     if (!def) {
       console.warn(`OVERRIDES references missing type "${typeName}" — skipped.`);
       continue;
@@ -275,7 +309,7 @@ function applyOverrides(root: Schema): void {
     // Force additionalProperties:false on every object def so authors get
     // squiggles on typos. Skipping the root is intentional — handled below
     // alongside the $schema property allow-list.
-    if (typeName !== "VellumConfig" && def.type === "object") {
+    if (typeName !== "VellumUserConfig" && def.type === "object") {
       def.additionalProperties = false;
     }
 

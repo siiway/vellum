@@ -11,7 +11,7 @@ import {
 } from "@fluentui/react-icons";
 import { makeStyles } from "../css";
 import { useVellum } from "../context";
-import { canonicalHref } from "../../shared/paths";
+import { canonicalHref, prependSiteBase } from "../../shared/paths";
 import type { ErrorState } from "../../shared/types";
 
 const useStyles = makeStyles({
@@ -120,15 +120,25 @@ export function ErrorPage({ error }: { error: ErrorState }) {
   // goes to the locale's cross-repo page.
   const localePrefix = site.locales.find((l) => l.code === data.route.localeCode)?.prefix;
   const base = localePrefix ? `/${localePrefix}` : "";
-  const homeUrl = canonicalHref(base || "/", data.config, data.route.localeCode);
-  const searchUrl = `${base}/search`;
+  const homeUrl = canonicalHref(
+    prependSiteBase(base || "/", site.base),
+    data.config,
+    data.route.localeCode,
+  );
+  const searchUrl = prependSiteBase(`${base}/search`, site.base);
 
   return (
     <main className={styles.root}>
       <div className={styles.card}>
         <div className={styles.brand}>
           {site.logo && (
-            <Image src={site.logo} alt="" width={20} height={20} className={styles.logo} />
+            <Image
+              src={prependSiteBase(site.logo, site.base)}
+              alt=""
+              width={20}
+              height={20}
+              className={styles.logo}
+            />
           )}
           <span>{site.title}</span>
         </div>
