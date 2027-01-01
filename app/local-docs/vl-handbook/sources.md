@@ -8,7 +8,7 @@ description: "Where Vellum reads Markdown from, and how to choose."
 Every repo in `vellum.config.json` has a `source` field that decides where the
 build reads its Markdown. Either way the repo ends up as a directory on disk,
 and
-[`src/build/sources.ts`](https://github.com/siiway/vellum/blob/main/app/src/build/sources.ts)
+[`src/build/sources.ts`](https://github.com/siiway/vellum/blob/main/packages/vellum/src/build/sources.ts)
 hides the difference from the rest of the build — pages, sidebar, search,
 xref, and the OPS extensions all work identically for either source.
 
@@ -45,7 +45,7 @@ from one `git log` pass over the clone per build.
 
 ### Picking up new commits
 
-A build is a snapshot of each repo. `bun run update` re-renders only the
+A build is a snapshot of each repo. `vellum update` re-renders only the
 repos whose branch moved since the last build; the **Update content**
 workflow runs it hourly and on demand. See
 [Updating content](./updating-content).

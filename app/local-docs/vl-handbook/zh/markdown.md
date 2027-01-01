@@ -84,7 +84,7 @@ Nested warning inside a details. Both close with their own `:::`.
 标准的 `markdown-it-container` 不考虑嵌套，只往前扫到下一个 `:::`
 就关闭，所以 VitePress 的常见绕过办法是用四个冒号写外层。
 Vellum 的
-[`containers.ts`](https://github.com/siiway/vellum/blob/main/app/src/build/markdown/containers.ts)
+[`containers.ts`](https://github.com/siiway/vellum/blob/main/packages/vellum/src/build/markdown/containers.ts)
 用一个深度跟踪的解析器替换了它，所以纯 `:::` 就能按作者预期工作。
 :::
 

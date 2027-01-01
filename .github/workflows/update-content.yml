@@ -13,7 +13,7 @@ name: Update content
 #
 # It only ships the app commit production already runs: the one the last
 # successful Deploy built. The last build comes from the Actions cache; when
-# it's missing (evicted) or of another app commit, `bun run update` builds
+# it's missing (evicted) or of another app commit, `vellum update` builds
 # everything from that commit instead.
 #
 # It never races Deploy. Sharing Deploy's concurrency group would let a queued
@@ -48,9 +48,6 @@ permissions:
 jobs:
   update:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: app
     outputs:
       changed: ${{ steps.update.outputs.changed }}
       sha: ${{ steps.deploy.outputs.sha }}
@@ -106,9 +103,9 @@ jobs:
           SHA: ${{ steps.deploy.outputs.sha }}
         run: |
           # A build of another app commit is no base for an update.
-          if [ -f dist/state.json ] && [ "$(jq -r .app dist/state.json)" != "$SHA" ]; then
+          if [ -f app/dist/state.json ] && [ "$(jq -r .app app/dist/state.json)" != "$SHA" ]; then
             echo "The cached build is of another app commit; building everything."
-            rm -rf dist
+            rm -rf app/dist
           fi
           git fetch --depth=1 origin "$SHA"
           git checkout --detach "$SHA"
@@ -119,12 +116,19 @@ jobs:
         with:
           bun-version: 1.4.4
 
+      - name: Setup Node
+        if: steps.deploy.outputs.skip != 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
       - name: Cache Bun install cache
         if: steps.deploy.outputs.skip != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('app/bun.lock') }}
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
             bun-${{ runner.os }}-
 
@@ -132,13 +136,17 @@ jobs:
         if: steps.deploy.outputs.skip != 'true'
         run: bun install --frozen-lockfile
 
+      - name: Build @siiway/vellum package
+        if: steps.deploy.outputs.skip != 'true'
+        run: bun run build:pkg
+
       # A docs repo that fails keeps its last pages and fails this step; the
       # repos that did update are still deployed, then the run fails.
       - name: Update
         id: update
         if: steps.deploy.outputs.skip != 'true'
         continue-on-error: true
-        run: bun run update
+        run: bun run --cwd app update
         env:
           VELLUM_GITHUB_TOKEN: ${{ secrets.VELLUM_GITHUB_TOKEN }}
 
@@ -172,9 +180,6 @@ jobs:
     # Also when the update failed: what did update is deployed.
     if: ${{ !cancelled() && needs.update.outputs.changed == 'true' }}
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: app
     environment:
       name: production
       url: https://docs.siiway.org
@@ -192,7 +197,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          busy=$(gh run list -R "$GITHUB_REPOSITORY" --workflow deploy.yml --branch main --limit 20             --json status --jq '[.[] | select(.status != "completed")] | length')
+          busy=$(gh run list -R "$GITHUB_REPOSITORY" --workflow deploy.yml --branch main --limit 20 \
+            --json status --jq '[.[] | select(.status != "completed")] | length')
           if [ "$busy" != 0 ]; then
             echo "::notice::A Deploy started meanwhile and publishes this content. Not deploying."
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -228,11 +234,12 @@ jobs:
             echo "::error::The build has symbolic links."
             exit 1
           fi
-          rm -rf dist
-          mv "$BUILD" dist
+          rm -rf app/dist
+          mv "$BUILD" app/dist
 
       - name: Deploy
         if: steps.again.outputs.skip != 'true'
+        working-directory: app
         run: bunx wrangler deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

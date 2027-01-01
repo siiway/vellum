@@ -1,10 +1,10 @@
 name: PR
 
-# Pull-request checks: the prek hooks from app/prek.toml, both the pre-commit and
-# pre-push stages over every file (prettier, eslint, file checks, typecheck,
-# build, NOTICE.md). Nothing is deployed from a pull request, and this workflow references
-# no secrets, so fork PRs run it the same as branch PRs. Production is
-# deployed by deploy.yml on push to main.
+# Pull-request checks: builds `@siiway/vellum`, runs the prek hooks from
+# prek.toml across both pre-commit and pre-push stages (prettier, eslint, file
+# checks, typecheck, tests, NOTICE.md), and verifies the compiled CLI under
+# Node 24. Nothing is deployed from a pull request, and this workflow
+# references no secrets, so fork PRs run it the same as branch PRs.
 #
 # Keep this on `pull_request`, never `pull_request_target`: the latter runs with
 # repository secrets, which PR code must never see.
@@ -23,24 +23,29 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: app
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
       - name: Cache Bun install cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('app/bun.lock') }}
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
             bun-${{ runner.os }}-
       - name: Install dependencies
         run: bun install --frozen-lockfile
+      - name: Build @siiway/vellum package
+        run: bun run build:pkg
       - name: Commit hooks (prettier, eslint, file checks)
         run: bunx prek run -c prek.toml --all-files --show-diff-on-failure --color=always
-      - name: Push hooks (typecheck, build and NOTICE.md)
+      - name: Push hooks (typecheck, test, build and NOTICE.md)
         run: bunx prek run -c prek.toml --all-files --hook-stage pre-push --color=always
+      - name: Verify compiled CLI on Node 24
+        run: node packages/vellum/dist/cli.js --version

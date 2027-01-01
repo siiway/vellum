@@ -1,149 +1,143 @@
 # Vellum
 
-A Microsoft Open Publishing System-style multi-repo docs platform, built to
-a static site on Cloudflare Workers, with full VitePress markdown support and
-a FluentUI v9 shell.
+Static documentation generator with FluentUI v9, full VitePress and Microsoft
+OPS Markdown support, built-in offline search, and both single-repo and
+multi-repo builds. Runs on **Node 22+** and **Bun**.
 
-The build reads Markdown from any combination of GitHub repositories and
-local files, parses it (containers, OPS extensions, Shiki, Kroki mermaid,
-MathJax), and pre-renders every page to HTML, with a React app that hydrates
-from the same payload. Cloudflare serves the result as static assets; no code
-runs per request.
+Publishable as **`@siiway/vellum`** for standalone docs sites (just like
+VitePress), and dogfooded by SiiWay's own multi-repo docs portal in `app/`.
 
 ```
-Build → Sources (git clone of each GitHub repo, local files)
-      → Markdown → AST → HTML + JSON payload per page
-      → dist/site → wrangler deploy (Workers static assets)
+Source Markdown (local docs/ or multiple GitHub repos)
+  → Markdown + VitePress/OPS extensions + Shiki + MathJax + Mermaid
+  → Pre-rendered HTML + lean hydration JSON + offline search indexes
+  → dist/site (static assets for GitHub Pages, Cloudflare, Netlify, Vercel, ...)
 ```
 
 ## Highlights
 
-- **Multiple sources, one site.** Mix GitHub-backed repos and local-bundled
-  docs in the same site. Per-repo `source: "github" | "local"`.
-- **Full VitePress markdown.** Containers (`::: tip`), code groups, GFM
-  alerts, task lists, footnotes, attribute lists.
+- **Single-repo or multi-repo.** Start zero-config with a local `docs/` folder
+  and clean root URLs (`/` and `/getting-started`), or combine multiple GitHub
+  and local repos into one unified portal.
+- **Full VitePress Markdown.** Containers (`::: tip`), code groups, GFM
+  alerts, task lists, footnotes, attribute lists, local relative images, and
+  `public/` static assets.
 - **Full Microsoft Learn / OPS extension set.** Triple-colon
   image/video/row/column/zone/moniker, DocFX tabs, `[!INCLUDE]`,
   `[!code-<lang>]` with `#region` markers, `<xref:Uid>` resolution.
-- **Build-time highlighting.** Shiki with ~100 grammars; line numbers,
-  filename badges, line highlights/focus/diff via `@shikijs/transformers`.
-- **Build-time diagrams.** Mermaid rendered through Kroki in both light
-  and dark palettes — theme switching is instant, no client mermaid bundle
-  needed when both palettes are populated.
-- **First-class i18n.** Locale-first URLs (`/zh-CN/repo/page`), translated site
+- **Build-time highlighting & math.** Shiki with ~100 grammars (line numbers,
+  filename badges, line highlights/focus/diff) and MathJax SVG rendering.
+- **Diagrams.** Client-side Mermaid by default (no external network calls), or
+  opt-in build-time light/dark SVGs via Kroki (`diagrams.kroki`).
+- **First-class i18n.** Locale prefixes (`/zh-CN/...`), translated site
   chrome, hreflang alternates in the SEO head, sitemap with `xhtml:link`
   siblings.
-- **Search.** Per-repo Ctrl-K dialog plus a full-page search that fans
-  out across every repo, run in the browser over indexes the build writes.
-  Query syntax (`"phrase"`, `-exclude`, `title:`, `repo:`) and synonyms.
-- **Components in Markdown.** FluentUI primitives and a repo's VitePress Vue
-  components mount as real components, not inert HTML.
-- **SEO out of the box.** Open Graph + Twitter Card + JSON-LD (WebSite,
-  BreadcrumbList, TechArticle), `/robots.txt`, `/sitemap.xml`.
-- **Static and incremental.** No runtime, no cache to purge. `bun run update`
-  re-renders only the docs repos whose commit changed.
+- **Offline search.** Per-repo Ctrl-K dialog plus full-page cross-repo search
+  with query syntax (`"phrase"`, `-exclude`, `title:`, `repo:`) and synonyms.
+- **Components in Markdown.** FluentUI primitives, custom React components
+  (`import { usePage } from "@siiway/vellum/client"`), and VitePress Vue SFCs.
+- **SEO & AI agent files.** Open Graph, Twitter Card, JSON-LD, `/robots.txt`
+  with Content-Signal, `/sitemap.xml`, per-page `.md` alternates, and
+  `/.well-known/` agent discovery.
+- **Static & incremental.** Zero server runtime. `vellum update` re-renders
+  only the GitHub repos whose commit changed.
 
-## Quick start
-
-```bash
-git clone https://github.com/siiway/vellum.git
-cd vellum/app
-bun install
-bun run dev          # build, then serve on http://127.0.0.1:8787
-```
-
-The default `vellum.config.json` wires up some real SiiWay projects plus this
-handbook, so the dev server is useful with zero edits. The build clones the
-GitHub-backed docs repos, so it needs `git` and network access.
-
-To deploy to your own Cloudflare account:
+## Quick start (using `@siiway/vellum`)
 
 ```bash
-bun run deploy
+npm install -D @siiway/vellum
+npx vellum init
+npx vellum dev          # live-reloading dev server on http://127.0.0.1:5173
 ```
 
-`bun run deploy` runs the full build and `wrangler deploy`, which uploads
-`dist/site` as static assets. In GitHub Actions, pushes to `main` deploy the
-same way through `.github/workflows/deploy.yml`, and
-`.github/workflows/update-content.yml` publishes new docs repo commits
-incrementally, hourly or when a docs repo asks.
+Build and preview the static output:
 
-## Configuration
+```bash
+npx vellum build        # writes dist/site
+npx vellum preview      # serves dist/site on http://127.0.0.1:4173
+```
 
-The whole site is one file: `app/vellum.config.json`. Its shape is fully
-described by the JSON Schema at `app/src/shared/site-schema.json` (autocomplete and validation in any modern
-editor — keep the `"$schema"` line at the top of the file).
+With a `vellum.config.ts`:
 
-Minimum viable repo:
+```ts
+import { defineConfig } from "@siiway/vellum";
 
-```json
-{
-  "site": {
-    "title": "My Docs",
-    "homepageRepo": "main-docs",
-    "defaultLocale": "en",
-    "locales": [{ "code": "en", "label": "English", "prefix": "" }]
+export default defineConfig({
+  site: {
+    title: "My Docs",
+    tagline: "Fast, static documentation.",
+    base: "/my-repo/", // optional subpath (e.g. GitHub Pages)
   },
-  "repos": [
+  nav: [{ text: "Guide", link: "/guide/getting-started" }],
+  sidebar: [
     {
-      "slug": "main-docs",
-      "owner": "your-org",
-      "repo": "your-repo",
-      "branch": "main",
-      "docsRoot": "docs",
-      "displayName": "Main Docs"
-    }
-  ]
-}
+      text: "Guide",
+      items: [{ text: "Getting Started", link: "/guide/getting-started" }],
+    },
+  ],
+});
 ```
 
 See the [Configuration reference](./app/local-docs/vl-handbook/configuration.md)
-for every field.
+for every field (including multi-repo portals and `host` presets).
 
-## Project structure
+## Monorepo development (this repository)
+
+This repository is a Bun workspace containing the `@siiway/vellum` package
+(`packages/vellum/`) and SiiWay's own multi-repo docs portal (`app/`):
+
+```bash
+git clone https://github.com/siiway/vellum.git
+cd vellum
+bun install
+bun run dev          # builds @siiway/vellum, then runs `vellum dev` in app/
+```
+
+### Project structure
 
 ```
-.github/            # PR checks, deploy, update-content and triage workflows
-app/
-  src/
-    build/          # Static site build — sources, markdown pipeline,
-                    #   pre-rendering, search indexes, redirects, sitemap
-    web/            # React client — Layout, NavBar, Sidebar, Outline,
-                    #   SearchDialog, SearchPage, MarkdownAst renderer
-    shared/         # Types, i18n and search shared by the build and client
+.github/            # PR checks, deploy, update-content, release and triage workflows
+packages/
+  vellum/           # Publishable `@siiway/vellum` package
+    src/
+      build/        # Static site build, dev/preview servers, init, markdown, SSR
+      web/          # React + FluentUI v9 client shell
+      shared/       # Types, i18n, paths, offline search
+      cli.ts        # `vellum` CLI entry
+      index.ts      # Public Node/Bun API
+      client-api.ts # `@siiway/vellum/client` (`usePage`)
+    scripts/        # Package bundler, Vite plugins, JSON Schema generator
+    test/           # Automated test suite
+app/                # SiiWay docs portal dogfooding `@siiway/vellum`
   local-docs/
-    vl-handbook/    # This handbook (a local-source repo)
-    homepage/       # The site landing page (also local-source)
-  scripts/          # page build CLI, schema, NOTICE.md, git hooks, Vite plugin
+    vl-handbook/    # Vellum handbook (EN + ZH)
+    homepage/       # Site landing page
   vellum.config.json
   wrangler.jsonc
-  prek.toml         # git hooks (prettier, eslint, typecheck, build)
-NOTICE.md           # third-party licenses, generated by `bun run notice`
+scripts/            # Monorepo scripts (NOTICE.md, git hooks, release packer)
+prek.toml           # Git hooks (prettier, eslint, typecheck, test, NOTICE.md)
+NOTICE.md           # Third-party licenses, generated by `bun run notice`
 ```
 
-## Scripts
+### Root scripts
 
-Run these in `app/`.
+Run these at the repository root:
 
-| Command               | What it does                                             |
-| --------------------- | -------------------------------------------------------- |
-| `bun run dev`         | Full build → `wrangler dev` on `:8787`                   |
-| `bun run build`       | Client build + every page into `dist/site`               |
-| `bun run build:pages` | Pages only (`--no-fetch` reuses the cloned repos)        |
-| `bun run update`      | Re-render only the docs repos that changed               |
-| `bun run deploy`      | Full build + `wrangler deploy`                           |
-| `bun run check`       | Typecheck, lint, format, test and NOTICE.md check        |
-| `bun run test`        | Run automated test suite (`bun test`)                    |
-| `bun run typecheck`   | `tsc --noEmit`                                           |
-| `bun run lint`        | ESLint over `src/` + `scripts/`                          |
-| `bun run format`      | Prettier over the whole repository                       |
-| `bun run notice`      | Build the client, then regenerate NOTICE.md              |
-| `bun run gen:schema`  | Regenerate `site-schema.json` from `src/shared/types.ts` |
+| Command              | What it does                                                         |
+| -------------------- | -------------------------------------------------------------------- |
+| `bun run dev`        | Build `@siiway/vellum` and start `vellum dev` in `app/`              |
+| `bun run build:pkg`  | Build `@siiway/vellum` (`dist/client`, bundles, types, schema)       |
+| `bun run build`      | Build `@siiway/vellum` and render SiiWay's site into `app/dist/site` |
+| `bun run check`      | Typecheck, lint, format check, test, and NOTICE.md check             |
+| `bun run test`       | Run automated test suite (`bun test`)                                |
+| `bun run typecheck`  | TypeScript check (package sources, tests, and `.d.ts` emit)          |
+| `bun run lint`       | ESLint over `packages/vellum/` and `scripts/`                        |
+| `bun run format`     | Prettier over the whole repository                                   |
+| `bun run notice`     | Build the client, then regenerate `NOTICE.md`                        |
+| `bun run gen:schema` | Regenerate `site-schema.json` from `types.ts`                        |
+| `bun run changeset`  | Create a changeset for `@siiway/vellum`                              |
 
 ## Handbook
-
-For everything beyond the quickstart — every config field, every markdown
-extension, the search/i18n/build/update details — read the handbook:
 
 - [Getting started](./app/local-docs/vl-handbook/getting-started.md)
 - [Configuration reference](./app/local-docs/vl-handbook/configuration.md)
@@ -157,23 +151,11 @@ extension, the search/i18n/build/update details — read the handbook:
 - [Build & deployment](./app/local-docs/vl-handbook/build-and-deployment.md)
 - [Updating content](./app/local-docs/vl-handbook/updating-content.md)
 
-The handbook is itself built by Vellum from the bundled `vl-handbook`
-local-source repo — visit `/en-US/vl-handbook` on a running instance to read
-it with the full chrome.
-
 ## Requirements
 
-- **Node 22+** and **Bun 1.1+** (Bun is the package manager / script
-  runner), and **git**.
-- A **Cloudflare account** with Workers enabled.
-- Optional: a **GitHub token** (`VELLUM_GITHUB_TOKEN`) that can read private
-  docs repos.
-
-## Tech stack
-
-TypeScript • React 18 (pre-rendered + hydrate) • FluentUI v9 + Griffel
-CSS-in-JS • markdown-it • Shiki • Kroki (for mermaid) • MathJax • Cloudflare
-Workers static assets • Vite • Bun.
+- **Node 22+** (for consuming `@siiway/vellum`) or **Bun 1.1+** (required for
+  developing this monorepo).
+- **git** (for GitHub-sourced repos and git `lastUpdated` timestamps).
 
 ## License
 

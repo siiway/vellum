@@ -8,7 +8,7 @@ description: "Drop FluentUI primitives, or your docs repo's own components, into
 Vellum recognises PascalCase HTML tags in your markdown and mounts them as
 real React components instead of dropping them through `dangerouslySetInnerHTML`
 as inert HTML. The set of recognised tags is a curated registry —
-[`src/web/reactComponents.ts`](https://github.com/siiway/vellum/blob/main/app/src/web/reactComponents.ts)
+[`src/web/reactComponents.ts`](https://github.com/siiway/vellum/blob/main/packages/vellum/src/web/reactComponents.ts)
 — plus the [components the docs repo lists](#components-from-the-docs-repo),
 so authors can use them confidently without worrying about XSS.
 
@@ -186,7 +186,7 @@ work in its styles.
 - A stylesheet it imports applies to the whole page, so give its class names
   a prefix. CSS modules aren't supported. For styles of the component's own,
   use `makeStyles` from Fluent or Griffel.
-- From `vellum`, `usePage()` returns the page's `lang`, `isDark`, `accent`
+- From `vellum` (or `@siiway/vellum/client`), `usePage()` returns the page's `lang`, `isDark`, `accent`
   (the site's accent colour, as `#rrggbb`), `path`, `title`, `description`
   and `frontmatter`, and follows theme switches.
 - Attributes become props as above, and the tag's content its children.
@@ -198,7 +198,7 @@ work in its styles.
   `Date.now()` or `Math.random()` in what it renders.
 - A component that doesn't build, packages that don't install, or a
   component that throws while the build renders it fail the repo's build, as
-  a page that doesn't render does, so `bun run update` keeps the repo's last
+  a page that doesn't render does, so `vellum update` keeps the repo's last
   pages. One that throws in the reader's browser shows the error in its
   place.
 
@@ -221,7 +221,7 @@ it. A component imports them by their usual names, without a
 - `react`, `react/jsx-runtime`, `react-dom`
 - `@fluentui/react-components`, the `@fluentui/react-*` packages it's made
   of, `@griffel/react` and `@griffel/core`
-- `vellum`
+- `vellum` (or `@siiway/vellum/client`)
 
 An import of `@fluentui/react-components` becomes imports of the packages it
 re-exports, those the component uses. Fluent's icons

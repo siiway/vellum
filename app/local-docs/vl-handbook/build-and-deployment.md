@@ -10,20 +10,27 @@ time, and Cloudflare serves the result as
 [Workers static assets](https://developers.cloudflare.com/workers/static-assets/),
 with no code running per request.
 
-## The build
+## CLI & build commands
 
-Run in `app/`:
+Using the `@siiway/vellum` CLI (runs on Node 22+ and Bun):
 
-| Command                          | What it does                                                                        |
-| -------------------------------- | ----------------------------------------------------------------------------------- |
-| `bun run build`                  | `build:client`, then `build:pages`.                                                 |
-| `bun run build:client`           | Vite builds the React client into `dist/client`.                                    |
-| `bun run build:pages`            | Clones or updates every GitHub repo, then renders every page to `dist/site`.        |
-| `bun run build:pages --no-fetch` | The same from the clones already in `.sources/`.                                    |
-| `bun run update`                 | Re-renders only the repos that changed. See [Updating content](./updating-content). |
-| `bun run deploy`                 | `bun run build`, then `wrangler deploy`.                                            |
+| Command                         | What it does                                                                        |
+| ------------------------------- | ----------------------------------------------------------------------------------- |
+| `vellum init [dir] [--force]`   | Scaffold `vellum.config.ts` and starter docs.                                       |
+| `vellum dev [root]`             | Start local dev server with on-demand SSR and live reload (`:5173`).                |
+| `vellum build [root]`           | Clone/update GitHub repos (if any) and render every page into `dist/site`.          |
+| `vellum build --no-fetch`       | Build from existing clones in `.sources/` without fetching.                         |
+| `vellum preview [root]`         | Serve `dist/site` locally with clean URLs, `site.base`, and localized `404.html`.   |
+| `vellum update [root]`          | Re-render only the GitHub repos that changed. See [Updating content](./updating-content). |
 
-`build:pages` needs the client build: every page links its hashed bundles.
+Useful flags: `-c, --config <path>`, `-o, --out <dir>`, `--base <path>`,
+`--no-fetch`, `-p, --port <port>`, and `--host [host]`.
+
+When working inside this monorepo, run workspace scripts at the repository
+root: `bun run build:pkg` builds `@siiway/vellum` (pre-built client shell,
+Node/Bun bundles, CLI, types, and schema), `bun run build` also builds the
+bundled portal in `app/dist/site`, and `bun run --cwd app deploy` runs
+`wrangler deploy`.
 
 ### What it writes
 
@@ -129,7 +136,7 @@ files only:
   browsers without WebMCP.
 
 The `.well-known` files and the `Link` headers need `site.url`, like the
-sitemap. All of it comes from the config, so `bun run update` leaves it as
+sitemap. All of it comes from the config, so `vellum update` leaves it as
 it is.
 
 A page's Markdown is its source file as written, with one change: links are
@@ -148,8 +155,10 @@ has none of them. Its Markdown is at the `.md` URLs instead.
 
 ## Deploying
 
+From the repository root (or `bun run deploy` inside `app/`):
+
 ```bash
-bun run deploy
+bun run build && bun run --cwd app deploy
 ```
 
 That builds and deploys from your machine, as you: the build runs the docs
@@ -158,10 +167,10 @@ repos' React components with your access, wrangler's login included (see
 trust with that to the workflows below.
 
 To deploy somewhere other than production, use the `preview` environment in
-`wrangler.jsonc` (`workers.dev`, no custom domain):
+`app/wrangler.jsonc` (`workers.dev`, no custom domain):
 
 ```bash
-bun run build && bunx wrangler deploy --env preview
+bun run build && bunx --cwd app wrangler deploy --env preview
 ```
 
 ### GitHub Actions

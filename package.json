@@ -1,0 +1,49 @@
+{
+  "name": "vellum-monorepo",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "packageManager": "bun@1.4.4",
+  "workspaces": [
+    "packages/*",
+    "app"
+  ],
+  "scripts": {
+    "prepare": "bun scripts/hooks.ts",
+    "build:client": "bun run --cwd packages/vellum build:client",
+    "build:pkg": "bun run --cwd packages/vellum build",
+    "build": "bun run build:pkg && bun run --cwd app build",
+    "dev": "bun run build:pkg && bun run --cwd app dev",
+    "typecheck": "tsc -p packages/vellum/tsconfig.json --noEmit && bun run --cwd packages/vellum typecheck:dts",
+    "test": "bun test packages/vellum/test",
+    "check": "bun run typecheck && bun run lint && bun run format:check && bun run test && bun run check:notice",
+    "gen:schema": "bun packages/vellum/scripts/gen-site-schema.ts",
+    "notice": "bun run build:client && bun scripts/notice.ts",
+    "check:notice": "bun run build:client && bun scripts/notice.ts --check",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint \"packages/vellum/src/**/*.{ts,tsx}\" \"packages/vellum/scripts/**/*.ts\" \"packages/vellum/test/**/*.ts\" \"scripts/**/*.ts\"",
+    "lint:fix": "eslint --fix \"packages/vellum/src/**/*.{ts,tsx}\" \"packages/vellum/scripts/**/*.ts\" \"packages/vellum/test/**/*.ts\" \"scripts/**/*.ts\"",
+    "changeset": "changeset",
+    "version": "changeset version && bun install && prettier --write \"packages/*/CHANGELOG.md\"",
+    "release": "bun scripts/release.ts",
+    "clean": "rm -rf release packages/vellum/dist app/dist app/.sources app/.cache app/.wrangler/tmp"
+  },
+  "devDependencies": {
+    "@changesets/cli": "^3.2.0",
+    "@eslint/js": "^10.0.1",
+    "@j178/prek": "0.5.9",
+    "eslint": "^10.4.0",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.2",
+    "globals": "^17.6.0",
+    "prettier": "^3.8.3",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.59.4"
+  },
+  "engines": {
+    "bun": ">=1.1.0"
+  }
+}

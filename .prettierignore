@@ -1,0 +1,25 @@
+# Build output / generated artifacts — formatting these is pointless and
+# would churn diffs every build.
+dist
+release
+.wrangler
+.sources
+.cache
+node_modules
+bun.lock
+package-lock.json
+pnpm-lock.yaml
+
+# Generated schema. Owned by packages/vellum/scripts/gen-site-schema.ts.
+packages/vellum/src/shared/site-schema.json
+
+# Copied license/notice files for npm packaging.
+packages/vellum/LICENSE
+packages/vellum/NOTICE.md
+
+# Local-source docs come from outside contributors and travel with their own
+# formatting conventions. Don't reformat their .md files.
+app/local-docs
+
+# wrangler
+app/wrangler.jsonc

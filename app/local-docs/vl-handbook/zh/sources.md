@@ -7,7 +7,7 @@ description: "Vellum 从哪里读取 Markdown，以及如何选择。"
 
 `vellum.config.json` 中的每个仓库都有一个 `source` 字段，决定构建时从哪里读
 markdown。无论哪种，仓库最终都是磁盘上的一个目录，位于
-[`src/build/sources.ts`](https://github.com/siiway/vellum/blob/main/app/src/build/sources.ts)
+[`src/build/sources.ts`](https://github.com/siiway/vellum/blob/main/packages/vellum/src/build/sources.ts)
 的代码把这种差异对构建的其它部分屏蔽——页面、侧边栏、搜索、xref、OPS 扩展对
 两种数据源的工作方式完全一致。
 
@@ -40,7 +40,7 @@ markdown。无论哪种，仓库最终都是磁盘上的一个目录，位于
 
 ### 获取新的提交
 
-一次构建是每个仓库的快照。`bun run update` 只重新渲染自上次构建以来分支有
+一次构建是每个仓库的快照。`vellum update` 只重新渲染自上次构建以来分支有
 变动的仓库；**Update content** 工作流每小时以及按需运行它。详见
 [更新内容](./updating-content)。
 

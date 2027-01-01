@@ -1,0 +1,98 @@
+{
+  "name": "@siiway/vellum",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Static documentation generator with FluentUI v9, VitePress and Microsoft OPS markdown, and single-repo or multi-repo builds.",
+  "homepage": "https://vellum.siiway.org",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/siiway/vellum.git",
+    "directory": "packages/vellum"
+  },
+  "keywords": [
+    "documentation",
+    "docs",
+    "static-site-generator",
+    "ssg",
+    "markdown",
+    "vitepress",
+    "fluentui",
+    "react"
+  ],
+  "bin": {
+    "vellum": "./bin/vellum.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./client": {
+      "types": "./dist/types/client-api.d.ts",
+      "default": "./dist/client-api.js"
+    },
+    "./schema.json": "./dist/site-schema.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin",
+    "dist/client",
+    "dist/types",
+    "dist/index.js",
+    "dist/cli.js",
+    "dist/client-api.js",
+    "dist/site-schema.json",
+    "LICENSE",
+    "NOTICE.md",
+    "README.md"
+  ],
+  "scripts": {
+    "build:client": "vite build",
+    "build": "bun scripts/build-package.ts",
+    "typecheck:dts": "tsc -p tsconfig.build.json --noEmit",
+    "gen:schema": "bun scripts/gen-site-schema.ts"
+  },
+  "dependencies": {
+    "@babel/parser": "^8.1.0",
+    "@fluentui/react-components": "^9.73.8",
+    "@fluentui/react-icons": "^2.0.327",
+    "@shikijs/transformers": "^4.1.0",
+    "countries-list": "^3.3.0",
+    "esbuild": "0.25.12",
+    "gray-matter": "^4.0.3",
+    "html-dom-parser": "^7.1.0",
+    "html-react-parser": "^6.1.1",
+    "markdown-it": "^14.1.1",
+    "markdown-it-attrs": "^4.5.0",
+    "markdown-it-emoji": "^3.0.0",
+    "markdown-it-footnote": "^4.0.0",
+    "markdown-it-mathjax3": "^4.3.2",
+    "markdown-it-task-lists": "^2.1.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "shiki": "^1.29.2"
+  },
+  "devDependencies": {
+    "@babel/types": "^8.1.0",
+    "@types/markdown-it": "^14.1.2",
+    "@types/markdown-it-emoji": "^3.0.1",
+    "@types/markdown-it-footnote": "^3.0.4",
+    "@types/node": "^22.19.19",
+    "@types/react": "^18.3.29",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^4.7.0",
+    "mermaid": "^11.15.0",
+    "ts-json-schema-generator": "^2.9.0",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.2",
+    "vue": "^3.5.34",
+    "vue3-sfc-loader": "^0.9.5"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
